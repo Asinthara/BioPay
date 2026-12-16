@@ -1,0 +1,69 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIOPAY - Enroll</title><link rel="stylesheet" href="style.css"></head><body>
+<nav><b>BIOPAY</b><a href="terminal.html">Virtual Terminal</a><a class="active" href="enroll.html">Enroll</a><a href="admin.html">Admin</a><a href="/docs">API docs</a></nav>
+<main>
+<h1>Enrollment</h1>
+<div class="sub">Bank / kiosk counter lo okasari jarige step. Tarvata ye shop lo aina finger tho pay cheyyochu.</div>
+<div class="grid2">
+<div class="card">
+  <h3>New user</h3>
+  <label>Name</label><input id="name">
+  <label>Aadhaar last 4 digits</label><input id="aadhaar" maxlength="4" inputmode="numeric">
+  <label>PIN (4-6 digits)</label><input id="pin" type="password" maxlength="6" inputmode="numeric" autocomplete="off">
+  <label>Initial balance (Rs.)</label><input id="balance" type="number" min="0" value="2000">
+  <label>No-PIN limit per payment (Rs.)</label><input id="perTxn" type="number" min="0" value="500">
+  <label>Daily limit (Rs.)</label><input id="daily" type="number" min="0" value="1000">
+  <label>Offline limit (Rs.) <span class="note">(ee amount bank hold chestundi)</span></label><input id="offline" type="number" min="0" value="500">
+  <button id="enrollBtn">Enroll user</button>
+  <div id="enrollOut" class="note"></div>
+</div>
+<div class="card">
+  <h3>New shop (merchant + terminal)</h3>
+  <label>Shop name</label><input id="shop">
+  <label>Location (optional)</label><input id="loc">
+  <button id="shopBtn">Create shop</button>
+  <div id="shopOut" class="note"></div>
+</div>
+</div>
+<div id="result" class="result hidden"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+function show(kind, title, lines){
+  const r = $("result"); r.className = "result " + kind; r.innerHTML = "";
+  const h = document.createElement("h2"); h.textContent = title; r.appendChild(h);
+  lines.forEach(t => { const p = document.createElement("div"); p.textContent = t; r.appendChild(p); });
+  r.scrollIntoView({behavior:"smooth"});
+}
+function errText(data){
+  const d = data.detail;
+  if(Array.isArray(d)) return d.map(x => (x.loc || []).slice(-1) + ": " + x.msg).join("; ");
+  if(typeof d === "object" && d) return d.reason || JSON.stringify(d);
+  return d || JSON.stringify(data);
+}
+async function post(url, body){
+  const res = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+  return {ok: res.ok, data: await res.json()};
+}
+$("enrollBtn").onclick = async () => {
+  const body = {name: $("name").value.trim(), aadhaar_last4: $("aadhaar").value.trim(), pin: $("pin").value.trim(),
+    initial_balance: +$("balance").value, per_txn_limit: +$("perTxn").value,
+    daily_limit: +$("daily").value, offline_limit: +$("offline").value};
+  try{
+    const {ok, data} = await post("/users/enroll", body);
+    if(ok){
+      show("ok","User enrolled",[`${data.name} (user #${data.user_id})`,`Sensor slot: ${data.sensor_slot}`,`Balance: Rs.${data.balance}`,data.next_step]);
+      $("pin").value = "";
+    } else show("bad","Enroll failed",[errText(data)]);
+  }catch(e){ show("bad","Server connect avvaledu",[String(e)]); }
+};
+$("shopBtn").onclick = async () => {
+  const body = {shop_name: $("shop").value.trim()};
+  if($("loc").value.trim()) body.location = $("loc").value.trim();
+  try{
+    const {ok, data} = await post("/merchants", body);
+    if(ok) show("ok","Shop created",[`Merchant #${data.merchant_id}, Terminal #${data.terminal_id}`,`Device key: ${data.device_key}`,"Device key ni secret ga save cheyyandi (firmware / virtual terminal ki kavali)."]);
+    else show("bad","Create failed",[errText(data)]);
+  }catch(e){ show("bad","Server connect avvaledu",[String(e)]); }
+};
+</script></body></html>

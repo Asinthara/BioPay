@@ -1,9 +1,13 @@
+from pathlib import Path
+
 from fastapi import FastAPI, Depends, HTTPException
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 from database import Base, engine, get_db
 from schemas import PaymentRequest, EnrollRequest, MerchantRequest, TopupRequest
 from payment_service import process_payment
 from enroll_service import enroll_user, create_merchant
+from security import verify_terminal_request
 import models
 
 Base.metadata.create_all(bind=engine)
@@ -20,7 +24,7 @@ def _get_user_or_404(db: Session, user_id: int):
 
 @app.get("/")
 def home():
-    return {"message": "BIOPAY server running"}
+    return {"message": "BIOPAY server running", "web_app": "/app/"}
 
 
 # ---------- Users ----------
@@ -84,15 +88,28 @@ def list_merchants(db: Session = Depends(get_db)):
 # ---------- Payments ----------
 @app.post("/payment")
 def payment(req: PaymentRequest, db: Session = Depends(get_db)):
+    verify_terminal_request(
+        db, terminal_id=req.terminal_id, timestamp=req.timestamp,
+        nonce=req.nonce, signature=req.signature,
+        sensor_slot=req.sensor_slot, amount=req.amount, pin=req.pin)
     return process_payment(db, req.terminal_id, req.sensor_slot, req.amount, req.pin)
 
 
 @app.get("/transactions")
 def list_transactions(db: Session = Depends(get_db)):
     txns = db.query(models.Transaction).order_by(models.Transaction.id.desc()).limit(50).all()
+    user_names = {u.id: u.name for u in db.query(models.User).all()}
+    shop_names = {m.id: m.shop_name for m in db.query(models.Merchant).all()}
     return [
-        {"id": t.id, "user_id": t.user_id, "merchant_id": t.merchant_id,
+        {"id": t.id, "user_id": t.user_id, "user": user_names.get(t.user_id),
+         "merchant_id": t.merchant_id, "shop": shop_names.get(t.merchant_id),
          "terminal_id": t.terminal_id, "amount": t.amount, "status": t.status,
          "reason": t.reason, "time": t.created_at, "hash": (t.hash or "")[:12]}
         for t in txns
     ]
+
+
+# ---------- Web pages (frontend folder) ----------
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+if FRONTEND_DIR.exists():
+    app.mount("/app", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="app")

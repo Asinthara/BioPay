@@ -1,0 +1,50 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIOPAY - Admin</title><link rel="stylesheet" href="style.css"></head><body>
+<nav><b>BIOPAY</b><a href="terminal.html">Virtual Terminal</a><a href="enroll.html">Enroll</a><a class="active" href="admin.html">Admin</a><a href="/docs">API docs</a></nav>
+<main>
+<h1>Admin Dashboard</h1>
+<div class="sub">Auto refresh prati 5 seconds. <span id="upd"></span></div>
+<div class="stats" id="stats"></div>
+<div class="card"><h3>Users</h3><div class="tw"><table id="users"></table></div></div>
+<div class="card"><h3>Merchants</h3><div class="tw"><table id="merchants"></table></div></div>
+<div class="card"><h3>Recent transactions (last 50)</h3><div class="tw"><table id="txns"></table></div></div>
+<div id="msg" class="note"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function fillTable(id, head, rows){
+  $(id).innerHTML = "<tr>" + head.map(h => `<th>${h}</th>`).join("") + "</tr>" +
+    (rows.length ? rows.map(r => "<tr>" + r.map(c => `<td>${c}</td>`).join("") + "</tr>").join("")
+                 : `<tr><td colspan="${head.length}">No data</td></tr>`);
+}
+async function load(){
+  try{
+    const [users, merchants, txns] = await Promise.all(["/users","/merchants","/transactions"].map(u => fetch(u).then(r => r.json())));
+    const ok = txns.filter(t => t.status === "success");
+    $("stats").innerHTML = [
+      [users.length,"Users"],[merchants.length,"Merchants"],[txns.length,"Transactions (last 50)"],
+      [ok.length,"Successful"],[txns.length - ok.length,"Failed"],["Rs." + ok.reduce((a,t) => a + t.amount, 0),"Volume (last 50)"]
+    ].map(([n,l]) => `<div class="stat"><div class="n">${esc(n)}</div><div class="l">${l}</div></div>`).join("");
+    fillTable("users", ["ID","Name","Slot","Balance","Status","Actions"], users.map(u => [
+      u.id, esc(u.name), esc((u.sensor_slots||[]).join(", ")), "Rs." + esc(u.balance),
+      `<span class="badge ${esc(u.status)}">${esc(u.status)}</span>`,
+      `<button class="small" onclick="topup(${u.id})">Top-up</button>` +
+      (u.status === "blocked" ? `<button class="small alt" onclick="unblock(${u.id})">Unblock</button>` : "")]));
+    fillTable("merchants", ["ID","Shop","Balance","Terminals"], merchants.map(m => [m.id, esc(m.shop_name), "Rs." + esc(m.balance), esc(m.terminals.join(", "))]));
+    fillTable("txns", ["#","Time","User","Shop","Amount","Status","Reason","Hash"], txns.map(t => [
+      t.id, esc(String(t.time).replace("T"," ").slice(0,19)), esc(t.user || "-"), esc(t.shop || "-"), "Rs." + esc(t.amount),
+      `<span class="badge ${esc(t.status)}">${esc(t.status)}</span>`, esc(t.reason || ""), `<code>${esc(t.hash)}</code>`]));
+    $("upd").textContent = "Updated " + new Date().toLocaleTimeString();
+    $("msg").textContent = "";
+  }catch(e){ $("msg").textContent = "Server connect avvaledu: " + e; }
+}
+async function topup(id){
+  const a = parseInt(prompt("Top-up amount (Rs.)"), 10);
+  if(!(a > 0)) return;
+  const r = await fetch(`/users/${id}/topup`, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({amount:a})});
+  if(!r.ok) alert("Top-up failed"); load();
+}
+async function unblock(id){ await fetch(`/users/${id}/unblock`, {method:"POST"}); load(); }
+load(); setInterval(load, 5000);
+</script></body></html>

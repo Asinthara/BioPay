@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, LargeBinary
+from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, LargeBinary, UniqueConstraint
 from sqlalchemy.orm import relationship
 from database import Base
 
@@ -80,3 +80,15 @@ class Transaction(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
     prev_hash = Column(String, nullable=True)     # later: tamper detection
     hash = Column(String, nullable=True)
+
+
+    
+
+class UsedNonce(Base):
+    __tablename__ = "used_nonces"
+    id = Column(Integer, primary_key=True)
+    terminal_id = Column(Integer, ForeignKey("terminals.id"), index=True)
+    nonce = Column(String, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (UniqueConstraint("terminal_id", "nonce", name="uq_terminal_nonce"),)

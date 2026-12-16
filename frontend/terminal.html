@@ -1,0 +1,95 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIOPAY - Virtual Terminal</title><link rel="stylesheet" href="style.css"></head><body>
+<nav><b>BIOPAY</b><a class="active" href="terminal.html">Virtual Terminal</a><a href="enroll.html">Enroll</a><a href="admin.html">Admin</a><a href="/docs">API docs</a></nav>
+<main>
+<h1>Virtual Terminal</h1>
+<div class="sub">Hardware terminal ni simulate chestundi. Request HMAC tho sign ayyi server ki veltundi (real terminal laage).</div>
+<div class="grid2">
+<div class="card">
+  <label>Terminal ID</label><input id="tid" type="number" min="1" value="1">
+  <label>Device key (terminal secret)</label><input id="key" value="demo-key-1">
+  <div class="note">Demo: terminal 1 = <code>demo-key-1</code>, terminal 2 = <code>demo-key-2</code>. Kotha shop key enroll page lo vastundi.</div>
+</div>
+<div class="card">
+  <label>Finger placed (user)</label><select id="slot"></select>
+  <label>Amount (Rs.)</label><input id="amount" type="number" min="1" value="100">
+  <button id="payBtn">Scan finger and Pay</button>
+</div>
+</div>
+<div id="pinBox" class="card hidden">
+  <b>PIN required</b> <span class="note">(amount no-PIN limit kante ekkuva)</span>
+  <label>Enter PIN</label><input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
+  <button id="pinBtn">Confirm PIN</button>
+</div>
+<div id="result" class="result hidden"></div>
+<div class="note">Note: ee page server laptop lo <code>http://127.0.0.1:8000/app/terminal.html</code> ga open cheyyandi. Browser signing (Web Crypto) localhost lo matrame work avthundi.</div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+
+async function hmacHex(key, msg){
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey("raw", enc.encode(key), {name:"HMAC", hash:"SHA-256"}, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", k, enc.encode(msg));
+  return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2,"0")).join("");
+}
+function randomNonce(){
+  const a = new Uint8Array(8); crypto.getRandomValues(a);
+  return [...a].map(b => b.toString(16).padStart(2,"0")).join("");
+}
+function show(kind, title, lines){
+  const r = $("result"); r.className = "result " + kind;
+  r.innerHTML = "";
+  const h = document.createElement("h2"); h.textContent = title; r.appendChild(h);
+  lines.forEach(t => { const p = document.createElement("div"); p.textContent = t; r.appendChild(p); });
+}
+async function loadUsers(){
+  const sel = $("slot"); sel.innerHTML = "";
+  try{
+    const users = await (await fetch("/users")).json();
+    users.forEach(u => (u.sensor_slots || []).forEach(s => {
+      const o = document.createElement("option");
+      o.value = s; o.textContent = `${u.name} (slot ${s})` + (u.status !== "active" ? " [" + u.status + "]" : "");
+      sel.appendChild(o);
+    }));
+  }catch(e){ show("bad","Server connect avvaledu",[String(e)]); }
+  const o = document.createElement("option"); o.value = 99; o.textContent = "Unknown finger (slot 99)"; sel.appendChild(o);
+}
+async function doPay(pin){
+  const terminal_id = parseInt($("tid").value, 10);
+  const sensor_slot = parseInt($("slot").value, 10);
+  const amount = parseInt($("amount").value, 10);
+  if(!(amount > 0)){ show("bad","Invalid amount",["Amount 1 kante ekkuva undali"]); return; }
+  const timestamp = Math.floor(Date.now()/1000);
+  const nonce = randomNonce();
+  const msg = `${terminal_id}|${timestamp}|${nonce}|${sensor_slot}|${amount}|${pin || ""}`;
+  const signature = await hmacHex($("key").value, msg);
+  const body = {terminal_id, sensor_slot, amount, timestamp, nonce, signature};
+  if(pin) body.pin = pin;
+  let res, data;
+  try{
+    res = await fetch("/payment", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
+    data = await res.json();
+  }catch(e){ show("bad","Server connect avvaledu",[String(e)]); return; }
+
+  if(res.status === 401){
+    const d = data.detail || {};
+    $("pinBox").classList.add("hidden");
+    show("bad","Request rejected (security)",[d.code || "401", d.reason || ""]);
+  } else if(!res.ok){
+    show("bad","Error " + res.status,[JSON.stringify(data.detail || data)]);
+  } else if(data.status === "success"){
+    $("pinBox").classList.add("hidden"); $("pin").value = "";
+    show("ok","Payment successful",[`Paid Rs.${data.amount} to ${data.merchant}`,`Customer: ${data.user}`,`Remaining balance: Rs.${data.new_balance}`,`Txn #${data.txn_id}`]);
+  } else if(data.status === "pin_required"){
+    $("pinBox").classList.remove("hidden"); $("pin").focus();
+    show("warn","PIN required",[data.reason]);
+  } else {
+    $("pinBox").classList.add("hidden"); $("pin").value = "";
+    show("bad","Payment failed",[data.code, data.reason]);
+  }
+}
+$("payBtn").onclick = () => { $("pin").value = ""; doPay(null); };
+$("pinBtn").onclick = () => { const p = $("pin").value.trim(); if(p) doPay(p); };
+loadUsers();
+</script></body></html>

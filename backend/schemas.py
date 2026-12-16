@@ -1,12 +1,15 @@
 from typing import Optional
 from pydantic import BaseModel, Field
 
-
 class PaymentRequest(BaseModel):
     terminal_id: int
     sensor_slot: int                       # R307 chepthe slot number
     amount: int = Field(gt=0, le=100000)   # rupees
     pin: Optional[str] = None
+    timestamp: int                         # unix seconds (UTC)
+    nonce: str = Field(min_length=8, max_length=64)
+    signature: str = Field(min_length=64, max_length=64)   # HMAC-SHA256 hex
+
 
 
 class EnrollRequest(BaseModel):
