@@ -6,7 +6,7 @@
 
   const LINKS = [
     ["home", "index.html", "Home"],
-    ["terminal", "terminal.html", "Virtual Terminal"],
+    ["terminal", "terminal.html", "Terminal Simulator"],
     ["enroll", "enroll.html", "Enrollment"],
     ["admin", "admin.html", "Admin Console"],
     ["docs", "/docs", "API Reference"]

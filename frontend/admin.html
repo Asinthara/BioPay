@@ -1,50 +1,92 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BIOPAY - Admin</title><link rel="stylesheet" href="style.css"></head><body>
-<nav><b>BIOPAY</b><a href="terminal.html">Virtual Terminal</a><a href="enroll.html">Enroll</a><a class="active" href="admin.html">Admin</a><a href="/docs">API docs</a></nav>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIOPAY - Admin Console</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header id="hdr"></header>
+<script src="common.js"></script>
 <main>
-<h1>Admin Dashboard</h1>
-<div class="sub">Auto refresh prati 5 seconds. <span id="upd"></span></div>
-<div class="stats" id="stats"></div>
-<div class="card"><h3>Users</h3><div class="tw"><table id="users"></table></div></div>
-<div class="card"><h3>Merchants</h3><div class="tw"><table id="merchants"></table></div></div>
-<div class="card"><h3>Recent transactions (last 50)</h3><div class="tw"><table id="txns"></table></div></div>
-<div id="msg" class="note"></div>
+  <div class="toolbar">
+    <div><h1 class="page-title">Admin Console</h1><p class="page-sub" style="margin-bottom:0">Live overview of customers, merchants and transactions.</p></div>
+    <div class="live"><span class="dot"></span><span id="upd">Connecting...</span></div>
+  </div>
+  <div class="stats" id="stats" style="margin-top:18px"></div>
+
+  <div class="card"><h2>Customers</h2><p class="desc">Balances, fingerprint slots and account status.</p><div class="tw"><table id="users"></table></div></div>
+  <div class="card"><h2>Merchants</h2><p class="desc">Amounts received by each shop, pending settlement.</p><div class="tw"><table id="merchants"></table></div></div>
+  <div class="card"><h2>Recent transactions</h2><p class="desc">Latest 50 attempts. Each record is hash-chained to the previous one.</p><div class="tw"><table id="txns"></table></div></div>
 </main>
+<footer id="ftr"></footer>
+
+<div class="modal hidden" id="modal"><div class="modal-card">
+  <h3 id="mTitle">Top up balance</h3>
+  <div class="field"><label for="mAmt">Amount (&#8377;)</label><input id="mAmt" type="number" min="1" placeholder="e.g. 500"></div>
+  <div id="mErr" class="hint" style="color:var(--bad)"></div>
+  <div class="modal-actions"><button class="btn ghost" id="mCancel">Cancel</button><button class="btn" id="mOk">Add funds</button></div>
+</div></div>
+
 <script>
+BP.header("admin");
 const $ = id => document.getElementById(id);
-const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-function fillTable(id, head, rows){
-  $(id).innerHTML = "<tr>" + head.map(h => `<th>${h}</th>`).join("") + "</tr>" +
-    (rows.length ? rows.map(r => "<tr>" + r.map(c => `<td>${c}</td>`).join("") + "</tr>").join("")
-                 : `<tr><td colspan="${head.length}">No data</td></tr>`);
+const { esc, money } = BP;
+
+function fill(id, head, rows) {
+  $(id).innerHTML = "<thead><tr>" + head.map(h => `<th class="${h[1] || ""}">${h[0]}</th>`).join("") + "</tr></thead><tbody>" +
+    (rows.length ? rows.join("") : `<tr><td class="empty" colspan="${head.length}">No data yet</td></tr>`) + "</tbody>";
 }
-async function load(){
-  try{
-    const [users, merchants, txns] = await Promise.all(["/users","/merchants","/transactions"].map(u => fetch(u).then(r => r.json())));
-    const ok = txns.filter(t => t.status === "success");
+
+async function load() {
+  try {
+    const [u, m, t] = await Promise.all(["/users", "/merchants", "/transactions"].map(p => BP.api(p)));
+    if (!u.ok || !m.ok || !t.ok) throw new Error("bad response");
+    const users = u.data, merchants = m.data, txns = t.data;
+    const ok = txns.filter(x => x.status === "success");
+    const rate = txns.length ? Math.round(ok.length * 100 / txns.length) + "%" : "-";
     $("stats").innerHTML = [
-      [users.length,"Users"],[merchants.length,"Merchants"],[txns.length,"Transactions (last 50)"],
-      [ok.length,"Successful"],[txns.length - ok.length,"Failed"],["Rs." + ok.reduce((a,t) => a + t.amount, 0),"Volume (last 50)"]
-    ].map(([n,l]) => `<div class="stat"><div class="n">${esc(n)}</div><div class="l">${l}</div></div>`).join("");
-    fillTable("users", ["ID","Name","Slot","Balance","Status","Actions"], users.map(u => [
-      u.id, esc(u.name), esc((u.sensor_slots||[]).join(", ")), "Rs." + esc(u.balance),
-      `<span class="badge ${esc(u.status)}">${esc(u.status)}</span>`,
-      `<button class="small" onclick="topup(${u.id})">Top-up</button>` +
-      (u.status === "blocked" ? `<button class="small alt" onclick="unblock(${u.id})">Unblock</button>` : "")]));
-    fillTable("merchants", ["ID","Shop","Balance","Terminals"], merchants.map(m => [m.id, esc(m.shop_name), "Rs." + esc(m.balance), esc(m.terminals.join(", "))]));
-    fillTable("txns", ["#","Time","User","Shop","Amount","Status","Reason","Hash"], txns.map(t => [
-      t.id, esc(String(t.time).replace("T"," ").slice(0,19)), esc(t.user || "-"), esc(t.shop || "-"), "Rs." + esc(t.amount),
-      `<span class="badge ${esc(t.status)}">${esc(t.status)}</span>`, esc(t.reason || ""), `<code>${esc(t.hash)}</code>`]));
-    $("upd").textContent = "Updated " + new Date().toLocaleTimeString();
-    $("msg").textContent = "";
-  }catch(e){ $("msg").textContent = "Server connect avvaledu: " + e; }
+      [users.length, "Customers"], [merchants.length, "Merchants"], [txns.length, "Recent transactions"],
+      [rate, "Approval rate"], [money(ok.reduce((a, x) => a + x.amount, 0)), "Approved volume"]
+    ].map(([n, l]) => `<div class="stat"><div class="n">${esc(n)}</div><div class="l">${l}</div></div>`).join("");
+
+    fill("users", [["Customer"], ["Slot"], ["Balance", "num"], ["Status"], ["Actions"]], users.map(x =>
+      `<tr><td><span class="avatar">${esc((x.name || "?")[0].toUpperCase())}</span>${esc(x.name)} <span class="mono">#${x.id}</span></td>
+       <td>${(x.sensor_slots || []).map(s => `<span class="pill slot">Slot ${esc(s)}</span>`).join(" ")}</td>
+       <td class="num">${money(x.balance)}</td>
+       <td><span class="pill ${esc(x.status)}">${esc(x.status)}</span></td>
+       <td><button class="btn sm ghost" data-act="topup" data-id="${x.id}" data-name="${esc(x.name)}">Top up</button>
+       ${x.status === "blocked" ? `<button class="btn sm accent" data-act="unblock" data-id="${x.id}">Unblock</button>` : ""}</td></tr>`));
+
+    fill("merchants", [["Shop"], ["Terminals"], ["Received", "num"]], merchants.map(x =>
+      `<tr><td><b>${esc(x.shop_name)}</b> <span class="mono">#${x.id}</span></td>
+       <td>${x.terminals.map(i => `<span class="pill slot">Terminal ${esc(i)}</span>`).join(" ")}</td>
+       <td class="num">${money(x.balance)}</td></tr>`));
+
+    fill("txns", [["#"], ["Time"], ["Customer"], ["Shop"], ["Amount", "num"], ["Status"], ["Note"], ["Hash"]], txns.map(x =>
+      `<tr><td class="mono">${x.id}</td><td>${BP.fmtTime(x.time)}</td><td>${esc(x.user || "Unknown")}</td><td>${esc(x.shop || "-")}</td>
+       <td class="num">${money(x.amount)}</td><td><span class="pill ${esc(x.status)}">${x.status === "success" ? "Approved" : "Declined"}</span></td>
+       <td>${esc(x.reason || "")}</td><td class="mono">${esc(x.hash)}</td></tr>`));
+    $("upd").textContent = "Live - updated " + new Date().toLocaleTimeString("en-IN");
+  } catch (e) { $("upd").textContent = "Cannot reach the server"; }
 }
-async function topup(id){
-  const a = parseInt(prompt("Top-up amount (Rs.)"), 10);
-  if(!(a > 0)) return;
-  const r = await fetch(`/users/${id}/topup`, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({amount:a})});
-  if(!r.ok) alert("Top-up failed"); load();
-}
-async function unblock(id){ await fetch(`/users/${id}/unblock`, {method:"POST"}); load(); }
+
+/* ---- top-up modal ---- */
+let topId = null;
+function openModal(id, name) { topId = id; $("mTitle").textContent = "Top up " + name; $("mAmt").value = ""; $("mErr").textContent = ""; $("modal").classList.remove("hidden"); $("mAmt").focus(); }
+function closeModal() { $("modal").classList.add("hidden"); topId = null; }
+$("mCancel").addEventListener("click", closeModal);
+$("modal").addEventListener("click", e => { if (e.target.id === "modal") closeModal(); });
+$("mOk").addEventListener("click", async () => {
+  const a = parseInt($("mAmt").value, 10);
+  if (!(a > 0)) { $("mErr").textContent = "Enter an amount greater than zero."; return; }
+  const r = await BP.post(`/users/${topId}/topup`, { amount: a });
+  if (r.ok) { BP.toast("Added " + money(a) + " to " + r.data.user, "ok"); closeModal(); load(); }
+  else $("mErr").textContent = BP.errText(r.data);
+});
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-act]"); if (!b) return;
+  if (b.dataset.act === "topup") openModal(b.dataset.id, b.dataset.name);
+  if (b.dataset.act === "unblock") { const r = await BP.post(`/users/${b.dataset.id}/unblock`); if (r.ok) BP.toast("Account unblocked", "ok"); load(); }
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); if (e.key === "Enter" && !$("modal").classList.contains("hidden")) $("mOk").click(); });
+
 load(); setInterval(load, 5000);
-</script></body></html>
+</script>
+</body></html>

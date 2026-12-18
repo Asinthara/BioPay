@@ -1,11 +1,45 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BIOPAY</title><link rel="stylesheet" href="style.css"></head><body>
-<nav><b>BIOPAY</b><a href="terminal.html">Virtual Terminal</a><a href="enroll.html">Enroll</a><a href="admin.html">Admin</a><a href="/docs">API docs</a></nav>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIOPAY - Biometric Payments</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header id="hdr"></header>
+<script src="common.js"></script>
 <main>
-<h1>BIOPAY</h1><div class="sub">Phoneless, QR-less fingerprint payment prototype</div>
-<div class="grid2">
-<a class="card link-card" href="terminal.html"><h3>Virtual Terminal</h3><div class="note">Shop terminal simulate cheyyandi: amount enter, finger select, pay. Request sign chesi server ki pamputundi.</div></a>
-<a class="card link-card" href="enroll.html"><h3>Enroll</h3><div class="note">Kotha user register cheyyandi, kotha shop / terminal add cheyyandi.</div></a>
-<a class="card link-card" href="admin.html"><h3>Admin Dashboard</h3><div class="note">Users, merchants, transactions. Top-up, unblock.</div></a>
-<a class="card link-card" href="/docs"><h3>API docs</h3><div class="note">Swagger page (developer testing).</div></a>
-</div></main></body></html>
+  <section class="hero">
+    <svg class="fp" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="round"><path d="M12 3a8 8 0 0 0-8 8v1"/><path d="M12 7a4 4 0 0 0-4 4v2.5c0 2 .6 3.7 1.7 5"/><path d="M12 11v3c0 2 .5 3.6 1.4 5"/><path d="M16 11.5V13c0 2.2.5 4 1.5 5.5"/><path d="M20 11a8 8 0 0 0-3.2-6.4"/></svg>
+    <span class="tag">PROTOTYPE &middot; DEMO BANK IS SIMULATED</span>
+    <h1>Pay with your fingerprint.<br>No phone. No QR code. No card.</h1>
+    <p>BIOPAY lets a customer complete a payment at any shop with a single touch. The terminal identifies the customer by fingerprint and settles the payment from the linked bank account.</p>
+    <div class="btns">
+      <a class="btn accent" href="terminal.html">Open terminal simulator</a>
+      <a class="btn ghost" href="admin.html">Admin console</a>
+    </div>
+  </section>
+
+  <div class="grid3" style="margin-bottom:24px">
+    <div class="card feature"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a8 8 0 0 0-8 8v1"/><path d="M12 7a4 4 0 0 0-4 4v2.5c0 2 .6 3.7 1.7 5"/><path d="M12 11v3c0 2 .5 3.6 1.4 5"/></svg></div>
+      <h3>Fingerprint identity</h3><p>Customers are identified by an enrolled fingerprint, so nothing needs to be carried or typed for everyday purchases.</p></div>
+    <div class="card feature"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></div>
+      <h3>Signed terminal requests</h3><p>Every request is signed with HMAC-SHA256 and carries a one-time nonce and timestamp, which blocks tampering and replay attacks.</p></div>
+    <div class="card feature"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+      <h3>Risk-based limits</h3><p>Small payments need only a fingerprint. Larger amounts require a PIN, daily limits apply, and accounts lock after three wrong PINs.</p></div>
+  </div>
+
+  <div class="card">
+    <h2>How it works</h2><p class="desc">One-time enrollment, then a single touch at any participating shop.</p>
+    <div class="steps">
+      <div class="step"><h3>Enroll once</h3><p>At a counter, the customer registers a fingerprint, a PIN and a bank link, and sets spending limits.</p></div>
+      <div class="step"><h3>Enter the amount</h3><p>The shopkeeper types the bill amount on the terminal keypad.</p></div>
+      <div class="step"><h3>Touch to pay</h3><p>The customer places a finger on the sensor. The payment is approved and both balances update instantly.</p></div>
+    </div>
+  </div>
+
+  <div class="grid3 nav-cards">
+    <a class="card" href="terminal.html"><h3>Terminal Simulator &rarr;</h3><p>Test payments without hardware. Mirrors the real terminal.</p></a>
+    <a class="card" href="enroll.html"><h3>Enrollment &rarr;</h3><p>Register customers and onboard new shops.</p></a>
+    <a class="card" href="admin.html"><h3>Admin Console &rarr;</h3><p>Monitor customers, merchants and transactions live.</p></a>
+  </div>
+</main>
+<footer id="ftr"></footer>
+<script>BP.header("home");</script>
+</body></html>

@@ -1,18 +1,21 @@
 import hashlib
 from datetime import datetime
+
 from sqlalchemy import func
 from sqlalchemy.orm import Session
+
+import fraud
 import models
 from security import verify_pin
 
 MAX_PIN_ATTEMPTS = 3
 
 
-def _add_transaction(db: Session, *, user_id, merchant_id, terminal_id,
-                     amount, status, reason=None, mode="online"):
+def _add_transaction(db: Session, *, user_id, merchant_id, terminal_id, amount, status,
+                     reason=None, mode="online", created_at=None):
     last = db.query(models.Transaction).order_by(models.Transaction.id.desc()).first()
     prev_hash = last.hash if last and last.hash else "GENESIS"
-    now = datetime.utcnow()
+    now = created_at or datetime.utcnow()
     raw = f"{prev_hash}|{user_id}|{merchant_id}|{terminal_id}|{amount}|{mode}|{status}|{now.isoformat()}"
     txn = models.Transaction(
         user_id=user_id, merchant_id=merchant_id, terminal_id=terminal_id,
@@ -42,25 +45,51 @@ def process_payment(db: Session, terminal_id: int, sensor_slot: int,
         db.commit()
         return {"status": "failed", "code": code, "reason": reason}
 
-    # 2. Fingerprint slot nunchi user ni gurtinchadam
+    # 2. Identify the user from the fingerprint slot
     template = (db.query(models.FingerprintTemplate)
                 .filter(models.FingerprintTemplate.sensor_slot == sensor_slot).first())
     if not template:
-        return fail("Fingerprint not recognized", "NO_MATCH")
+        result = fail(fraud.NOMATCH_REASON, "NO_MATCH")
+        fraud.check_nomatch_burst(db, terminal.id)      # Fraud rule 4
+        return result
     user = template.user
     account = user.account
 
-    # 3. User blocked / account check
+    # 3. Account status
     if user.status != "active":
         return fail("Account blocked", "USER_BLOCKED", user.id)
     if not account:
         return fail("No bank account linked", "NO_ACCOUNT", user.id)
 
-    # 4. PIN rule (peddha amounts ki)
-    if amount > account.per_txn_limit:
+    # 4. Fraud rule 1: velocity
+    if fraud.velocity_exceeded(db, user.id):
+        fraud.log_alert(db, rule="VELOCITY", severity="high", action="declined",
+                        user_id=user.id, terminal_id=terminal.id,
+                        details=f"More than {fraud.VELOCITY_MAX} payments in {fraud.VELOCITY_WINDOW_MIN} minutes")
+        return fail("Too many payments in a short time", "FRAUD_VELOCITY", user.id)
+
+    # 5. Fraud rule 2: too many different shops
+    if fraud.multi_shop_exceeded(db, user.id, merchant.id):
+        fraud.log_alert(db, rule="MULTI_SHOP", severity="high", action="declined",
+                        user_id=user.id, terminal_id=terminal.id,
+                        details=f"Payments at more than {fraud.MULTI_SHOP_MAX} different shops "
+                                f"in {fraud.MULTI_SHOP_WINDOW_MIN} minutes")
+        return fail("Payments at too many different shops in a short time", "FRAUD_MULTI_SHOP", user.id)
+
+    # 6. PIN rule: large amount OR fraud rule 3 (unusual amount -> step-up PIN)
+    over_limit = amount > account.per_txn_limit
+    unusual = fraud.is_unusual_amount(db, user.id, amount)
+    if over_limit or unusual:
         if not pin:
-            return {"status": "pin_required", "code": "PIN_REQUIRED",
-                    "reason": f"PIN needed above Rs.{account.per_txn_limit}"}
+            if unusual and not over_limit:
+                fraud.log_alert(db, rule="UNUSUAL_AMOUNT", severity="medium", action="step_up",
+                                user_id=user.id, terminal_id=terminal.id,
+                                details=f"Rs.{amount} is unusually high for this customer")
+                db.commit()
+                reason = "Unusual amount for this customer. PIN required."
+            else:
+                reason = f"PIN needed above Rs.{account.per_txn_limit}"
+            return {"status": "pin_required", "code": "PIN_REQUIRED", "reason": reason}
         if not user.pin_hash or not verify_pin(pin, user.pin_hash):
             user.failed_attempts += 1
             if user.failed_attempts >= MAX_PIN_ATTEMPTS:
@@ -69,7 +98,7 @@ def process_payment(db: Session, terminal_id: int, sensor_slot: int,
             left = MAX_PIN_ATTEMPTS - user.failed_attempts
             return fail(f"Wrong PIN. {left} attempts left", "WRONG_PIN", user.id)
 
-    # 5. Daily limit (UTC day, prototype ki saripothundi)
+    # 7. Daily limit (UTC day, fine for a prototype)
     today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     spent_today = (db.query(func.coalesce(func.sum(models.Transaction.amount), 0))
                    .filter(models.Transaction.user_id == user.id,
@@ -78,12 +107,12 @@ def process_payment(db: Session, terminal_id: int, sensor_slot: int,
     if spent_today + amount > account.daily_limit:
         return fail(f"Daily limit Rs.{account.daily_limit} exceeded", "DAILY_LIMIT", user.id)
 
-    # 6. Balance check (offline hold amount vaadakunda)
+    # 8. Balance check (the offline reserve is not available for online payments)
     available = account.balance - account.hold_amount
     if amount > available:
         return fail(f"Insufficient balance (available Rs.{available})", "INSUFFICIENT", user.id)
 
-    # 7. Atomic debit + credit + log
+    # 9. Atomic debit + credit + log
     try:
         account.balance -= amount
         merchant.balance += amount

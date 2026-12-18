@@ -1,95 +1,237 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BIOPAY - Virtual Terminal</title><link rel="stylesheet" href="style.css"></head><body>
-<nav><b>BIOPAY</b><a class="active" href="terminal.html">Virtual Terminal</a><a href="enroll.html">Enroll</a><a href="admin.html">Admin</a><a href="/docs">API docs</a></nav>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIOPAY - Terminal Simulator</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header id="hdr"></header>
+<script src="common.js"></script>
 <main>
-<h1>Virtual Terminal</h1>
-<div class="sub">Hardware terminal ni simulate chestundi. Request HMAC tho sign ayyi server ki veltundi (real terminal laage).</div>
-<div class="grid2">
-<div class="card">
-  <label>Terminal ID</label><input id="tid" type="number" min="1" value="1">
-  <label>Device key (terminal secret)</label><input id="key" value="demo-key-1">
-  <div class="note">Demo: terminal 1 = <code>demo-key-1</code>, terminal 2 = <code>demo-key-2</code>. Kotha shop key enroll page lo vastundi.</div>
-</div>
-<div class="card">
-  <label>Finger placed (user)</label><select id="slot"></select>
-  <label>Amount (Rs.)</label><input id="amount" type="number" min="1" value="100">
-  <button id="payBtn">Scan finger and Pay</button>
-</div>
-</div>
-<div id="pinBox" class="card hidden">
-  <b>PIN required</b> <span class="note">(amount no-PIN limit kante ekkuva)</span>
-  <label>Enter PIN</label><input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off">
-  <button id="pinBtn">Confirm PIN</button>
-</div>
-<div id="result" class="result hidden"></div>
-<div class="note">Note: ee page server laptop lo <code>http://127.0.0.1:8000/app/terminal.html</code> ga open cheyyandi. Browser signing (Web Crypto) localhost lo matrame work avthundi.</div>
+  <h1 class="page-title">Terminal Simulator</h1>
+  <p class="page-sub">A testing tool that stands in for the hardware shop terminal. Each request is signed in the browser exactly as the ESP32 firmware signs it.</p>
+
+  <div class="terminal-wrap">
+    <div>
+      <div class="device">
+        <div class="device-top"><span id="devName">TERMINAL 1</span><span class="leds"><span class="led g" id="ledG"></span><span class="led r" id="ledR"></span></span></div>
+        <div class="lcd" id="lcd"><div class="t" id="lt"></div><div class="vis" id="vis"></div><div class="m" id="lm"></div><div class="s" id="ls"></div></div>
+        <div class="keypad" id="keypad">
+          <button class="key" data-k="1">1</button><button class="key" data-k="2">2</button><button class="key" data-k="3">3</button>
+          <button class="key" data-k="4">4</button><button class="key" data-k="5">5</button><button class="key" data-k="6">6</button>
+          <button class="key" data-k="7">7</button><button class="key" data-k="8">8</button><button class="key" data-k="9">9</button>
+          <button class="key fn" data-k="C">Clear</button><button class="key" data-k="0">0</button><button class="key fn" data-k="B">&#9003;</button>
+        </div>
+        <div class="actions">
+          <button class="go" id="go"></button>
+          <button class="cancel" id="cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>Simulation settings</h2>
+        <p class="desc">Choose which terminal this is and whose finger is placed on the sensor.</p>
+        <div class="row2">
+          <div class="field"><label for="tid">Terminal ID</label><input id="tid" type="number" min="1" value="1"></div>
+          <div class="field"><label for="key">Device key</label><input id="key" type="text" value="demo-key-1" autocomplete="off" spellcheck="false"></div>
+        </div>
+        <div class="field"><label for="slot">Finger placed on the sensor</label><select id="slot"></select>
+          <div class="hint">In the real terminal the R307 sensor matches the finger and reports a slot number.</div></div>
+        <div class="callout">Demo credentials: terminal 1 uses <code>demo-key-1</code>, terminal 2 uses <code>demo-key-2</code>. New shops get their own key on the Enrollment page.</div>
+      </div>
+      <div class="card">
+        <h2>Recent activity</h2>
+        <p class="desc">Payments made from this screen.</p>
+        <ul class="activity" id="log"></ul>
+      </div>
+    </div>
+  </div>
 </main>
+<footer id="ftr"></footer>
 <script>
+BP.header("terminal");
 const $ = id => document.getElementById(id);
 
-async function hmacHex(key, msg){
+async function hmacHex(key, msg) {
   const enc = new TextEncoder();
-  const k = await crypto.subtle.importKey("raw", enc.encode(key), {name:"HMAC", hash:"SHA-256"}, false, ["sign"]);
+  const k = await crypto.subtle.importKey("raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("HMAC", k, enc.encode(msg));
-  return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2,"0")).join("");
+  return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
-function randomNonce(){
+function randomNonce() {
   const a = new Uint8Array(8); crypto.getRandomValues(a);
-  return [...a].map(b => b.toString(16).padStart(2,"0")).join("");
+  return [...a].map(b => b.toString(16).padStart(2, "0")).join("");
 }
-function show(kind, title, lines){
-  const r = $("result"); r.className = "result " + kind;
-  r.innerHTML = "";
-  const h = document.createElement("h2"); h.textContent = title; r.appendChild(h);
-  lines.forEach(t => { const p = document.createElement("div"); p.textContent = t; r.appendChild(p); });
-}
-async function loadUsers(){
-  const sel = $("slot"); sel.innerHTML = "";
-  try{
-    const users = await (await fetch("/users")).json();
-    users.forEach(u => (u.sensor_slots || []).forEach(s => {
-      const o = document.createElement("option");
-      o.value = s; o.textContent = `${u.name} (slot ${s})` + (u.status !== "active" ? " [" + u.status + "]" : "");
-      sel.appendChild(o);
-    }));
-  }catch(e){ show("bad","Server connect avvaledu",[String(e)]); }
-  const o = document.createElement("option"); o.value = 99; o.textContent = "Unknown finger (slot 99)"; sel.appendChild(o);
-}
-async function doPay(pin){
-  const terminal_id = parseInt($("tid").value, 10);
-  const sensor_slot = parseInt($("slot").value, 10);
-  const amount = parseInt($("amount").value, 10);
-  if(!(amount > 0)){ show("bad","Invalid amount",["Amount 1 kante ekkuva undali"]); return; }
-  const timestamp = Math.floor(Date.now()/1000);
-  const nonce = randomNonce();
-  const msg = `${terminal_id}|${timestamp}|${nonce}|${sensor_slot}|${amount}|${pin || ""}`;
-  const signature = await hmacHex($("key").value, msg);
-  const body = {terminal_id, sensor_slot, amount, timestamp, nonce, signature};
-  if(pin) body.pin = pin;
-  let res, data;
-  try{
-    res = await fetch("/payment", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
-    data = await res.json();
-  }catch(e){ show("bad","Server connect avvaledu",[String(e)]); return; }
 
-  if(res.status === 401){
-    const d = data.detail || {};
-    $("pinBox").classList.add("hidden");
-    show("bad","Request rejected (security)",[d.code || "401", d.reason || ""]);
-  } else if(!res.ok){
-    show("bad","Error " + res.status,[JSON.stringify(data.detail || data)]);
-  } else if(data.status === "success"){
-    $("pinBox").classList.add("hidden"); $("pin").value = "";
-    show("ok","Payment successful",[`Paid Rs.${data.amount} to ${data.merchant}`,`Customer: ${data.user}`,`Remaining balance: Rs.${data.new_balance}`,`Txn #${data.txn_id}`]);
-  } else if(data.status === "pin_required"){
-    $("pinBox").classList.remove("hidden"); $("pin").focus();
-    show("warn","PIN required",[data.reason]);
-  } else {
-    $("pinBox").classList.add("hidden"); $("pin").value = "";
-    show("bad","Payment failed",[data.code, data.reason]);
+/* ---- terminal state ---- */
+let mode = "amount";          // amount | pin | busy | result
+let amountStr = "", pinStr = "";
+let note = "";                // secondary line on the display
+let result = null;            // {kind, title, lines}
+let phase = "scan";           // scan | verify | pin  (only while busy)
+let visKey = "";
+
+const SCAN_HTML = '<div class="scan"><span class="ring r1"></span><span class="ring r2"></span>' + BP.FP_ICON + '<span class="beam"></span></div>';
+const OK_HTML = '<svg class="verdict" viewBox="0 0 52 52"><circle class="vc ok" cx="26" cy="26" r="23"/><path class="vp ok" d="M15 27l8 8 14-16"/></svg>';
+const BAD_HTML = '<svg class="verdict" viewBox="0 0 52 52"><circle class="vc bad" cx="26" cy="26" r="23"/><path class="vp bad" d="M18 18l16 16M34 18L18 34"/></svg>';
+function setVis(key) {
+  if (key === visKey) return;           // do not restart a running animation
+  visKey = key;
+  $("vis").innerHTML = key === "scan" ? SCAN_HTML : key === "ok" ? OK_HTML : key === "bad" ? BAD_HTML : "";
+}
+function beep(ok) {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    const c = new AC(), o = c.createOscillator(), g = c.createGain();
+    o.connect(g); g.connect(c.destination); o.frequency.value = ok ? 1100 : 260; g.gain.value = 0.06;
+    o.start(); o.stop(c.currentTime + (ok ? 0.12 : 0.35)); setTimeout(() => c.close(), 700);
+  } catch (e) { /* sound is optional */ }
+}
+const activity = [];
+
+function setLed(which) {
+  if (which === "g") beep(true); else if (which === "r") beep(false);
+  const g = $("ledG"), r = $("ledR");
+  g.classList.toggle("on", which === "g"); r.classList.toggle("on", which === "r");
+  if (which) setTimeout(() => { g.classList.remove("on"); r.classList.remove("on"); }, 1600);
+}
+
+function render() {
+  const amt = parseInt(amountStr || "0", 10);
+  const lcd = $("lcd"), t = $("lt"), m = $("lm"), s = $("ls"), go = $("go"), cancel = $("cancel");
+  $("devName").textContent = "TERMINAL " + ($("tid").value || "?");
+  lcd.className = "lcd";
+  go.disabled = (mode === "busy");
+  cancel.classList.toggle("hidden", mode === "amount" && !amountStr);
+  setVis(mode === "busy" ? "scan" : (mode === "result" && result ? result.kind : ""));
+  if (mode === "amount") {
+    t.textContent = "Enter amount"; m.textContent = BP.money(amt);
+    s.textContent = note || "Type the bill amount, then press Scan finger & pay.";
+    go.textContent = "Scan finger & pay";
+  } else if (mode === "pin") {
+    lcd.classList.add("warn");
+    t.textContent = "Enter PIN"; m.textContent = pinStr ? "\u25CF ".repeat(pinStr.length).trim() : "- - - -";
+    s.textContent = note || "PIN required for this amount.";
+    go.textContent = "Confirm PIN";
+  } else if (mode === "busy") {
+    lcd.classList.add("scanning");
+    m.textContent = BP.money(amt);
+    t.textContent = phase === "scan" ? "Scanning fingerprint" : phase === "pin" ? "Verifying PIN" : "Verifying";
+    s.textContent = phase === "scan" ? "Keep your finger on the sensor" : "Checking identity and limits";
+    go.textContent = "Please wait...";
+  } else if (mode === "result" && result) {
+    lcd.classList.add(result.kind);
+    t.textContent = result.title; m.textContent = BP.money(amt);
+    s.innerHTML = result.lines.map(BP.esc).join("<br>");
+    go.textContent = "New payment";
   }
 }
-$("payBtn").onclick = () => { $("pin").value = ""; doPay(null); };
-$("pinBtn").onclick = () => { const p = $("pin").value.trim(); if(p) doPay(p); };
-loadUsers();
-</script></body></html>
+
+function resetPayment() { mode = "amount"; amountStr = ""; pinStr = ""; note = ""; result = null; }
+
+function pressKey(k) {
+  if (mode === "busy") return;
+  if (mode === "result") resetPayment();
+  const target = mode === "pin" ? "pinStr" : "amountStr";
+  let v = mode === "pin" ? pinStr : amountStr;
+  if (k === "C") v = "";
+  else if (k === "B") v = v.slice(0, -1);
+  else if (v.length < 6) {
+    v = v + k;
+    if (mode !== "pin") v = v.replace(/^0+(?=\d)/, "");   // strip leading zeros from amounts only, never from PINs
+  }
+  if (target === "pinStr") pinStr = v; else amountStr = v;
+  note = "";
+  render();
+}
+
+function addActivity(text, ok, amount) {
+  activity.unshift({ text, ok, amount, time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
+  activity.length = Math.min(activity.length, 6);
+  $("log").innerHTML = activity.map(a =>
+    `<li><span><span class="pill ${a.ok ? "success" : "failed"}">${a.ok ? "Approved" : "Declined"}</span> &nbsp;${BP.esc(a.text)}</span><span>${BP.esc(a.time)}</span></li>`).join("");
+}
+
+async function submit(pin) {
+  const terminal_id = parseInt($("tid").value, 10);
+  const sensor_slot = parseInt($("slot").value, 10);
+  const amount = parseInt(amountStr, 10);
+  phase = pin ? "pin" : "scan"; mode = "busy"; render();
+  const t0 = Date.now();
+  const phaseTimer = setTimeout(() => { if (mode === "busy" && phase === "scan") { phase = "verify"; render(); } }, 900);
+  const timestamp = Math.floor(Date.now() / 1000);
+  const nonce = randomNonce();
+  const message = `${terminal_id}|${timestamp}|${nonce}|${sensor_slot}|${amount}|${pin || ""}`;
+  const body = { terminal_id, sensor_slot, amount, timestamp, nonce, signature: await hmacHex($("key").value, message) };
+  if (pin) body.pin = pin;
+  let r;
+  try { r = await BP.post("/payment", body); }
+  catch (e) { clearTimeout(phaseTimer); mode = "result"; result = { kind: "bad", title: "No connection", lines: ["Cannot reach the server."] }; setLed("r"); render(); return; }
+  clearTimeout(phaseTimer);
+  const minMs = pin ? 600 : 1500;       // a real sensor read takes about a second
+  const left = minMs - (Date.now() - t0);
+  if (left > 0) await new Promise(res => setTimeout(res, left));
+  const d = r.data;
+
+  if (r.status === 401) {
+    const x = d.detail || {};
+    mode = "result"; result = { kind: "bad", title: "Rejected", lines: [(x.code || "UNAUTHORIZED").replace(/_/g, " "), x.reason || ""] };
+    setLed("r"); addActivity("Request rejected (" + (x.code || "401") + ")", false, amount);
+  } else if (!r.ok) {
+    mode = "result"; result = { kind: "bad", title: "Error", lines: [BP.errText(d)] };
+    setLed("r");
+  } else if (d.status === "success") {
+    mode = "result"; pinStr = "";
+    result = { kind: "ok", title: "Approved", lines: [d.user + " paid to " + d.merchant, "Balance " + BP.money(d.new_balance), "Txn #" + d.txn_id] };
+    setLed("g"); addActivity(d.user + " paid " + BP.money(d.amount) + " to " + d.merchant, true, amount);
+  } else if (d.status === "pin_required") {
+    mode = "pin"; pinStr = ""; note = d.reason; setLed(null);
+  } else if (d.code === "WRONG_PIN") {
+    mode = "pin"; pinStr = ""; note = d.reason; setLed("r");
+    addActivity("Wrong PIN entered", false, amount);
+  } else {
+    mode = "result"; pinStr = "";
+    result = { kind: "bad", title: "Declined", lines: [d.reason || d.code || "Payment failed"] };
+    setLed("r"); addActivity(d.reason || "Payment declined", false, amount);
+  }
+  render();
+}
+
+async function onGo() {
+  if (mode === "busy") return;
+  if (mode === "result") { resetPayment(); render(); return; }
+  if (mode === "pin") {
+    if (pinStr.length < 4) { note = "PIN must be 4 to 6 digits."; render(); return; }
+    return submit(pinStr);
+  }
+  if (!(parseInt(amountStr || "0", 10) > 0)) { note = "Enter a valid amount first."; render(); return; }
+  return submit(null);
+}
+
+async function loadUsers() {
+  const sel = $("slot"); sel.innerHTML = "";
+  try {
+    const r = await BP.api("/users");
+    (r.data || []).forEach(u => (u.sensor_slots || []).forEach(s => {
+      const o = document.createElement("option");
+      o.value = s; o.textContent = `${u.name} (slot ${s})` + (u.status !== "active" ? " - " + u.status : "");
+      sel.appendChild(o);
+    }));
+  } catch (e) { BP.toast("Cannot reach the server", "bad"); }
+  const o = document.createElement("option"); o.value = 99; o.textContent = "Unregistered finger (slot 99)"; sel.appendChild(o);
+}
+
+$("keypad").addEventListener("click", e => { const b = e.target.closest("[data-k]"); if (b) pressKey(b.dataset.k); });
+$("go").addEventListener("click", onGo);
+$("cancel").addEventListener("click", () => { resetPayment(); render(); });
+$("tid").addEventListener("input", render);
+document.addEventListener("keydown", e => {
+  const tag = (e.target.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "select") return;
+  if (/^\d$/.test(e.key)) pressKey(e.key);
+  else if (e.key === "Backspace") pressKey("B");
+  else if (e.key === "Enter") onGo();
+});
+$("log").innerHTML = '<li class="none">No payments yet</li>';
+render(); loadUsers();
+</script>
+</body></html>

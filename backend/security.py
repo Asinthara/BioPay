@@ -1,16 +1,17 @@
 import hashlib
 import hmac
 import os
+import time
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-import time
+
 import models
 
-TIMESTAMP_TOLERANCE_SECONDS = 120   # terminal clock server tho entha difference okay
-NONCE_KEEP_MINUTES = 10             # pata nonces ni ee time tarvata delete chestham
+TIMESTAMP_TOLERANCE_SECONDS = 120   # how far a terminal clock may differ from the server
+NONCE_KEEP_MINUTES = 10             # old nonces are deleted after this time
 
 
 # ---------- PIN hashing ----------
@@ -29,39 +30,50 @@ def verify_pin(pin: str, stored: str) -> bool:
     return hmac.compare_digest(dk.hex(), hash_hex)
 
 
-# ---------- Terminal request signing ----------
+# ---------- Message formats (terminal and server must build the same text) ----------
 def build_message(terminal_id, timestamp, nonce, sensor_slot, amount, pin) -> str:
+    """Online payment."""
     return f"{terminal_id}|{timestamp}|{nonce}|{sensor_slot}|{amount}|{pin or ''}"
+
+
+def sync_templates_message(terminal_id, timestamp, nonce) -> str:
+    return f"{terminal_id}|{timestamp}|{nonce}|SYNC_TEMPLATES"
+
+
+def batch_digest(entries) -> str:
+    """SHA-256 of the offline transactions, in the order the terminal sent them."""
+    canonical = ";".join(f"{e.client_txn_id}:{e.sensor_slot}:{e.amount}:{e.offline_at}" for e in entries)
+    return hashlib.sha256(canonical.encode()).hexdigest()
+
+
+def offline_batch_message(terminal_id, timestamp, nonce, entries) -> str:
+    return f"{terminal_id}|{timestamp}|{nonce}|OFFLINE_BATCH|{len(entries)}|{batch_digest(entries)}"
 
 
 def compute_signature(device_key: str, message: str) -> str:
     return hmac.new(device_key.encode(), message.encode(), hashlib.sha256).hexdigest()
 
 
-def verify_terminal_request(db: Session, *, terminal_id, timestamp, nonce,
-                            signature, sensor_slot, amount, pin):
-    """Valid aithe silent ga return avthundi. Lekapothe 401 error."""
-    terminal = (db.query(models.Terminal)
-                .filter(models.Terminal.id == terminal_id).first())
-    if not terminal:
+# ---------- Verification ----------
+def _verify_message(db: Session, terminal_id, timestamp, nonce, signature, message):
+    terminal = db.query(models.Terminal).filter(models.Terminal.id == terminal_id).first()
+    if not terminal or terminal.status != "active":
         raise HTTPException(status_code=401, detail={
-            "code": "TERMINAL_INVALID", "reason": "Unknown terminal"})
+            "code": "TERMINAL_INVALID", "reason": "Unknown or inactive terminal"})
 
-    # 1. Signature check (mundu idi, endukante invalid requests nonce table ni fill cheyyakoodadu)
-    message = build_message(terminal_id, timestamp, nonce, sensor_slot, amount, pin)
+    # 1. Signature first, so forged requests never fill the nonce table
     expected = compute_signature(terminal.device_key, message)
     if not hmac.compare_digest(expected, signature.lower()):
         raise HTTPException(status_code=401, detail={
             "code": "BAD_SIGNATURE", "reason": "Signature does not match"})
 
     # 2. Timestamp freshness
-    now = int(time.time())
-    if abs(now - timestamp) > TIMESTAMP_TOLERANCE_SECONDS:
+    if abs(int(time.time()) - timestamp) > TIMESTAMP_TOLERANCE_SECONDS:
         raise HTTPException(status_code=401, detail={
             "code": "TIMESTAMP_EXPIRED",
             "reason": "Request too old or terminal clock is wrong"})
 
-    # 3. Nonce (replay attack stop)
+    # 3. Nonce (replay protection)
     cutoff = datetime.utcnow() - timedelta(minutes=NONCE_KEEP_MINUTES)
     db.query(models.UsedNonce).filter(models.UsedNonce.created_at < cutoff).delete()
     db.add(models.UsedNonce(terminal_id=terminal_id, nonce=nonce))
@@ -71,3 +83,20 @@ def verify_terminal_request(db: Session, *, terminal_id, timestamp, nonce,
         db.rollback()
         raise HTTPException(status_code=401, detail={
             "code": "REPLAY_DETECTED", "reason": "This request was already used"})
+    return terminal
+
+
+def verify_terminal_request(db: Session, *, terminal_id, timestamp, nonce,
+                            signature, sensor_slot, amount, pin):
+    message = build_message(terminal_id, timestamp, nonce, sensor_slot, amount, pin)
+    return _verify_message(db, terminal_id, timestamp, nonce, signature, message)
+
+
+def verify_sync_templates(db: Session, *, terminal_id, timestamp, nonce, signature):
+    message = sync_templates_message(terminal_id, timestamp, nonce)
+    return _verify_message(db, terminal_id, timestamp, nonce, signature, message)
+
+
+def verify_offline_batch(db: Session, *, terminal_id, timestamp, nonce, signature, entries):
+    message = offline_batch_message(terminal_id, timestamp, nonce, entries)
+    return _verify_message(db, terminal_id, timestamp, nonce, signature, message)

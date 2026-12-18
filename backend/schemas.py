@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import List, Optional
 from pydantic import BaseModel, Field
 
 class PaymentRequest(BaseModel):
@@ -31,3 +31,23 @@ class MerchantRequest(BaseModel):
 
 class TopupRequest(BaseModel):
     amount: int = Field(gt=0, le=100000)
+
+
+
+
+class SyncAuth(BaseModel):
+    terminal_id: int
+    timestamp: int
+    nonce: str = Field(min_length=8, max_length=64)
+    signature: str = Field(min_length=64, max_length=64)
+
+
+class OfflineTxn(BaseModel):
+    client_txn_id: str = Field(min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    sensor_slot: int
+    amount: int = Field(gt=0, le=5000)
+    offline_at: int                         # unix seconds, from the terminal RTC
+
+
+class OfflineBatchRequest(SyncAuth):
+    transactions: List[OfflineTxn] = Field(min_length=1, max_length=200)

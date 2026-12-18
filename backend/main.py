@@ -4,10 +4,12 @@ from fastapi import FastAPI, Depends, HTTPException
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 from database import Base, engine, get_db
-from schemas import PaymentRequest, EnrollRequest, MerchantRequest, TopupRequest
+from schemas import (PaymentRequest, EnrollRequest, MerchantRequest, TopupRequest,
+                     SyncAuth, OfflineBatchRequest)
 from payment_service import process_payment
 from enroll_service import enroll_user, create_merchant
-from security import verify_terminal_request
+from security import verify_terminal_request, verify_sync_templates, verify_offline_batch
+from sync_service import sync_templates, settle_offline_batch
 import models
 
 Base.metadata.create_all(bind=engine)
@@ -104,8 +106,46 @@ def list_transactions(db: Session = Depends(get_db)):
         {"id": t.id, "user_id": t.user_id, "user": user_names.get(t.user_id),
          "merchant_id": t.merchant_id, "shop": shop_names.get(t.merchant_id),
          "terminal_id": t.terminal_id, "amount": t.amount, "status": t.status,
-         "reason": t.reason, "time": t.created_at, "hash": (t.hash or "")[:12]}
+         "reason": t.reason, "mode": t.mode, "time": t.created_at, "hash": (t.hash or "")[:12]}
         for t in txns
+    ]
+
+
+# ---------- Offline sync (terminal <-> server) ----------
+@app.post("/sync/templates")
+def sync_templates_endpoint(req: SyncAuth, db: Session = Depends(get_db)):
+    terminal = verify_sync_templates(db, terminal_id=req.terminal_id, timestamp=req.timestamp,
+                                     nonce=req.nonce, signature=req.signature)
+    return sync_templates(db, terminal)
+
+
+@app.post("/sync/offline")
+def sync_offline_endpoint(req: OfflineBatchRequest, db: Session = Depends(get_db)):
+    terminal = verify_offline_batch(db, terminal_id=req.terminal_id, timestamp=req.timestamp,
+                                    nonce=req.nonce, signature=req.signature,
+                                    entries=req.transactions)
+    return settle_offline_batch(db, terminal, req.transactions)
+
+
+# ---------- Admin: terminals and fraud alerts ----------
+@app.get("/terminals")
+def list_terminals(db: Session = Depends(get_db)):
+    return [
+        {"id": t.id, "shop": t.merchant.shop_name, "location": t.location,
+         "status": t.status, "last_sync": t.last_sync}
+        for t in db.query(models.Terminal).all()
+    ]
+
+
+@app.get("/fraud/alerts")
+def fraud_alerts(db: Session = Depends(get_db)):
+    rows = db.query(models.FraudLog).order_by(models.FraudLog.id.desc()).limit(50).all()
+    names = {u.id: u.name for u in db.query(models.User).all()}
+    return [
+        {"id": f.id, "time": f.created_at, "rule": f.rule, "severity": f.severity,
+         "action": f.action, "details": f.details, "terminal_id": f.terminal_id,
+         "user": names.get(f.user_id)}
+        for f in rows
     ]
 
 

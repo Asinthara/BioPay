@@ -92,3 +92,30 @@ class UsedNonce(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     __table_args__ = (UniqueConstraint("terminal_id", "nonce", name="uq_terminal_nonce"),)
+
+
+
+
+class FraudLog(Base):
+    __tablename__ = "fraud_logs"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    terminal_id = Column(Integer, ForeignKey("terminals.id"), nullable=True)
+    rule = Column(String, nullable=False)       # VELOCITY, MULTI_SHOP, UNUSUAL_AMOUNT, ...
+    severity = Column(String, default="medium")  # low / medium / high
+    action = Column(String, default="alert")     # alert / declined / step_up
+    details = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+
+class OfflineSync(Base):
+    __tablename__ = "offline_syncs"
+    id = Column(Integer, primary_key=True)
+    terminal_id = Column(Integer, ForeignKey("terminals.id"), index=True)
+    client_txn_id = Column(String, nullable=False)   # id created by the terminal
+    transaction_id = Column(Integer, ForeignKey("transactions.id"), nullable=True)
+    status = Column(String, nullable=False)          # settled / declined
+    reason = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    __table_args__ = (UniqueConstraint("terminal_id", "client_txn_id", name="uq_terminal_client_txn"),)

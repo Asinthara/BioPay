@@ -1,69 +1,108 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BIOPAY - Enroll</title><link rel="stylesheet" href="style.css"></head><body>
-<nav><b>BIOPAY</b><a href="terminal.html">Virtual Terminal</a><a class="active" href="enroll.html">Enroll</a><a href="admin.html">Admin</a><a href="/docs">API docs</a></nav>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIOPAY - Enrollment</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header id="hdr"></header>
+<script src="common.js"></script>
 <main>
-<h1>Enrollment</h1>
-<div class="sub">Bank / kiosk counter lo okasari jarige step. Tarvata ye shop lo aina finger tho pay cheyyochu.</div>
-<div class="grid2">
-<div class="card">
-  <h3>New user</h3>
-  <label>Name</label><input id="name">
-  <label>Aadhaar last 4 digits</label><input id="aadhaar" maxlength="4" inputmode="numeric">
-  <label>PIN (4-6 digits)</label><input id="pin" type="password" maxlength="6" inputmode="numeric" autocomplete="off">
-  <label>Initial balance (Rs.)</label><input id="balance" type="number" min="0" value="2000">
-  <label>No-PIN limit per payment (Rs.)</label><input id="perTxn" type="number" min="0" value="500">
-  <label>Daily limit (Rs.)</label><input id="daily" type="number" min="0" value="1000">
-  <label>Offline limit (Rs.) <span class="note">(ee amount bank hold chestundi)</span></label><input id="offline" type="number" min="0" value="500">
-  <button id="enrollBtn">Enroll user</button>
-  <div id="enrollOut" class="note"></div>
-</div>
-<div class="card">
-  <h3>New shop (merchant + terminal)</h3>
-  <label>Shop name</label><input id="shop">
-  <label>Location (optional)</label><input id="loc">
-  <button id="shopBtn">Create shop</button>
-  <div id="shopOut" class="note"></div>
-</div>
-</div>
-<div id="result" class="result hidden"></div>
+  <h1 class="page-title">Enrollment</h1>
+  <p class="page-sub">Performed once at a bank counter or kiosk. After enrollment, a customer can pay at any registered shop with a fingerprint.</p>
+
+  <div class="grid2">
+    <div class="card">
+      <h2>Register a customer</h2>
+      <p class="desc">Creates the customer, links the demo bank account and assigns a fingerprint sensor slot.</p>
+
+      <div class="section-label first">Customer</div>
+      <div class="row2">
+        <div class="field"><label for="name">Full name</label><input id="name" autocomplete="off" placeholder="e.g. Anil Kumar"></div>
+        <div class="field"><label for="aadhaar">Aadhaar (last 4 digits)</label><input id="aadhaar" maxlength="4" inputmode="numeric" autocomplete="off" placeholder="1234">
+          <div class="hint">Only the last four digits are stored.</div></div>
+      </div>
+
+      <div class="section-label">Security</div>
+      <div class="field"><label for="pin">PIN</label><input id="pin" type="password" maxlength="6" inputmode="numeric" autocomplete="new-password" placeholder="4 to 6 digits">
+        <div class="hint">Required for payments above the no-PIN limit. Stored as a salted hash.</div></div>
+
+      <div class="section-label">Account and limits</div>
+      <div class="row2">
+        <div class="field"><label for="balance">Opening balance (&#8377;)</label><input id="balance" type="number" min="0" value="2000"></div>
+        <div class="field"><label for="offline">Offline reserve (&#8377;)</label><input id="offline" type="number" min="0" value="500">
+          <div class="hint">Held aside for emergency offline payments.</div></div>
+        <div class="field"><label for="perTxn">No-PIN limit per payment (&#8377;)</label><input id="perTxn" type="number" min="0" value="500"></div>
+        <div class="field"><label for="daily">Daily limit (&#8377;)</label><input id="daily" type="number" min="0" value="1000"></div>
+      </div>
+      <button class="btn block" id="enrollBtn">Enroll customer</button>
+      <div id="enrollRes"></div>
+    </div>
+
+    <div class="card">
+      <h2>Onboard a shop</h2>
+      <p class="desc">Creates the merchant account and a terminal with its own secret device key.</p>
+      <div class="field"><label for="shop">Shop name</label><input id="shop" autocomplete="off" placeholder="e.g. Lakshmi Hotel"></div>
+      <div class="field"><label for="loc">Location (optional)</label><input id="loc" autocomplete="off" placeholder="e.g. Main Road, Machilipatnam"></div>
+      <button class="btn block" id="shopBtn">Create shop and terminal</button>
+      <div id="shopRes"></div>
+    </div>
+  </div>
 </main>
+<footer id="ftr"></footer>
 <script>
+BP.header("enroll");
 const $ = id => document.getElementById(id);
-function show(kind, title, lines){
-  const r = $("result"); r.className = "result " + kind; r.innerHTML = "";
-  const h = document.createElement("h2"); h.textContent = title; r.appendChild(h);
-  lines.forEach(t => { const p = document.createElement("div"); p.textContent = t; r.appendChild(p); });
-  r.scrollIntoView({behavior:"smooth"});
+
+function alertBox(kind, title, rows, extraHtml) {
+  const kv = (rows || []).map(r => `<span>${BP.esc(r[0])}</span><span>${BP.esc(r[1])}</span>`).join("");
+  return `<div class="alert ${kind}"><b>${BP.esc(title)}</b>${kv ? `<div class="kv">${kv}</div>` : ""}${extraHtml || ""}</div>`;
 }
-function errText(data){
-  const d = data.detail;
-  if(Array.isArray(d)) return d.map(x => (x.loc || []).slice(-1) + ": " + x.msg).join("; ");
-  if(typeof d === "object" && d) return d.reason || JSON.stringify(d);
-  return d || JSON.stringify(data);
-}
-async function post(url, body){
-  const res = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body)});
-  return {ok: res.ok, data: await res.json()};
-}
-$("enrollBtn").onclick = async () => {
-  const body = {name: $("name").value.trim(), aadhaar_last4: $("aadhaar").value.trim(), pin: $("pin").value.trim(),
-    initial_balance: +$("balance").value, per_txn_limit: +$("perTxn").value,
-    daily_limit: +$("daily").value, offline_limit: +$("offline").value};
-  try{
-    const {ok, data} = await post("/users/enroll", body);
-    if(ok){
-      show("ok","User enrolled",[`${data.name} (user #${data.user_id})`,`Sensor slot: ${data.sensor_slot}`,`Balance: Rs.${data.balance}`,data.next_step]);
-      $("pin").value = "";
-    } else show("bad","Enroll failed",[errText(data)]);
-  }catch(e){ show("bad","Server connect avvaledu",[String(e)]); }
-};
-$("shopBtn").onclick = async () => {
-  const body = {shop_name: $("shop").value.trim()};
-  if($("loc").value.trim()) body.location = $("loc").value.trim();
-  try{
-    const {ok, data} = await post("/merchants", body);
-    if(ok) show("ok","Shop created",[`Merchant #${data.merchant_id}, Terminal #${data.terminal_id}`,`Device key: ${data.device_key}`,"Device key ni secret ga save cheyyandi (firmware / virtual terminal ki kavali)."]);
-    else show("bad","Create failed",[errText(data)]);
-  }catch(e){ show("bad","Server connect avvaledu",[String(e)]); }
-};
-</script></body></html>
+
+$("enrollBtn").addEventListener("click", async () => {
+  const body = {
+    name: $("name").value.trim(), aadhaar_last4: $("aadhaar").value.trim(), pin: $("pin").value.trim(),
+    initial_balance: Number($("balance").value), per_txn_limit: Number($("perTxn").value),
+    daily_limit: Number($("daily").value), offline_limit: Number($("offline").value)
+  };
+  const out = $("enrollRes"); $("enrollBtn").disabled = true;
+  try {
+    const r = await BP.post("/users/enroll", body);
+    if (r.ok) {
+      const d = r.data;
+      out.innerHTML = alertBox("ok", "Customer enrolled", [
+        ["Customer", d.name + " (#" + d.user_id + ")"], ["Fingerprint slot", d.sensor_slot],
+        ["Opening balance", BP.money(d.balance)], ["No-PIN limit", BP.money(d.per_txn_limit)],
+        ["Daily limit", BP.money(d.daily_limit)], ["Offline reserve", BP.money(d.offline_limit)]],
+        `<div class="hint" style="margin-top:8px">Next: register the customer's finger in sensor slot ${BP.esc(d.sensor_slot)} on the terminal.</div>`);
+      $("pin").value = ""; BP.toast("Customer enrolled", "ok");
+    } else {
+      out.innerHTML = alertBox("bad", "Enrollment failed", [["Reason", BP.errText(r.data)]]);
+    }
+  } catch (e) { out.innerHTML = alertBox("bad", "Cannot reach the server", []); }
+  $("enrollBtn").disabled = false;
+});
+
+$("shopBtn").addEventListener("click", async () => {
+  const body = { shop_name: $("shop").value.trim() };
+  if ($("loc").value.trim()) body.location = $("loc").value.trim();
+  const out = $("shopRes"); $("shopBtn").disabled = true;
+  try {
+    const r = await BP.post("/merchants", body);
+    if (r.ok) {
+      const d = r.data;
+      out.innerHTML = alertBox("ok", "Shop created", [["Merchant ID", d.merchant_id], ["Terminal ID", d.terminal_id]],
+        `<div class="field" style="margin:10px 0 0"><label>Device key (keep secret)</label>
+         <div style="display:flex;gap:8px"><input id="dk" readonly value="${BP.esc(d.device_key)}"><button class="btn ghost sm" id="copyDk" type="button">Copy</button></div>
+         <div class="hint">This key signs every request from the terminal. It is shown only once.</div></div>`);
+      const c = $("copyDk");
+      if (c) c.addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(d.device_key); BP.toast("Device key copied", "ok"); }
+        catch (e) { $("dk").select(); BP.toast("Press Ctrl+C to copy", ""); }
+      });
+      BP.toast("Shop created", "ok");
+    } else {
+      out.innerHTML = alertBox("bad", "Could not create shop", [["Reason", BP.errText(r.data)]]);
+    }
+  } catch (e) { out.innerHTML = alertBox("bad", "Cannot reach the server", []); }
+  $("shopBtn").disabled = false;
+});
+</script>
+</body></html>
