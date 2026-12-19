@@ -6,12 +6,12 @@
 <script src="common.js"></script>
 <main>
   <h1 class="page-title">Terminal Simulator</h1>
-  <p class="page-sub">A testing tool that stands in for the hardware shop terminal. Each request is signed in the browser exactly as the ESP32 firmware signs it.</p>
+  <p class="page-sub">A testing tool that stands in for the hardware shop terminal. Requests are signed in the browser exactly as the ESP32 firmware signs them, and the terminal can work offline.</p>
 
   <div class="terminal-wrap">
     <div>
       <div class="device">
-        <div class="device-top"><span id="devName">TERMINAL 1</span><span class="leds"><span class="led g" id="ledG"></span><span class="led r" id="ledR"></span></span></div>
+        <div class="device-top"><span id="devName">TERMINAL 1</span><span class="netbadge" id="netBadge">ONLINE</span><span class="leds"><span class="led g" id="ledG"></span><span class="led r" id="ledR"></span></span></div>
         <div class="lcd" id="lcd"><div class="t" id="lt"></div><div class="vis" id="vis"></div><div class="m" id="lm"></div><div class="s" id="ls"></div></div>
         <div class="keypad" id="keypad">
           <button class="key" data-k="1">1</button><button class="key" data-k="2">2</button><button class="key" data-k="3">3</button>
@@ -36,7 +36,20 @@
         </div>
         <div class="field"><label for="slot">Finger placed on the sensor</label><select id="slot"></select>
           <div class="hint">In the real terminal the R307 sensor matches the finger and reports a slot number.</div></div>
+        <div class="field"><label>Network</label>
+          <div class="seg" id="net"><button type="button" data-net="online" class="on">Online</button><button type="button" data-net="offline">Offline</button></div>
+          <div class="hint">Offline: payments are checked against the rules last downloaded from the server, saved in a queue, and settled when the terminal is back online.</div></div>
         <div class="callout">Demo credentials: terminal 1 uses <code>demo-key-1</code>, terminal 2 uses <code>demo-key-2</code>. New shops get their own key on the Enrollment page.</div>
+      </div>
+      <div class="card">
+        <h2>Offline mode</h2>
+        <p class="desc" id="rulesInfo"></p>
+        <div class="tw"><table id="queue"></table></div>
+        <div class="btn-row">
+          <button class="btn ghost" id="rulesBtn" type="button">Download rules</button>
+          <button class="btn accent" id="syncBtn" type="button">Sync queued payments</button>
+        </div>
+        <div id="syncRes"></div>
       </div>
       <div class="card">
         <h2>Recent activity</h2>
@@ -56,6 +69,14 @@ async function hmacHex(key, msg) {
   const k = await crypto.subtle.importKey("raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const sig = await crypto.subtle.sign("HMAC", k, enc.encode(msg));
   return [...new Uint8Array(sig)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+async function sha256Hex(msg) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(msg));
+  return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function randomHex(bytes) {
+  const a = new Uint8Array(bytes); crypto.getRandomValues(a);
+  return [...a].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 function randomNonce() {
   const a = new Uint8Array(8); crypto.getRandomValues(a);
@@ -88,6 +109,19 @@ function beep(ok) {
 }
 const activity = [];
 
+/* ---- offline mode state (kept per terminal in localStorage) ---- */
+let online = true;
+let rules = null;      // {fetched_at, active_terminals, users:[{sensor_slot, status, offline_per_txn_limit, offline_allowance, daily_remaining}]}
+let queue = [];        // [{client_txn_id, sensor_slot, amount, offline_at, name}]
+let lastSync = null;   // result of the last batch upload
+const tid = () => parseInt($("tid").value, 10) || 0;
+const stateKey = () => "biopay.sim." + tid();
+function loadState() {
+  try { const s = JSON.parse(localStorage.getItem(stateKey()) || "{}"); rules = s.rules || null; queue = s.queue || []; }
+  catch (e) { rules = null; queue = []; }
+}
+function saveState() { try { localStorage.setItem(stateKey(), JSON.stringify({ rules, queue })); } catch (e) { /* storage is optional */ } }
+
 function setLed(which) {
   if (which === "g") beep(true); else if (which === "r") beep(false);
   const g = $("ledG"), r = $("ledR");
@@ -99,13 +133,14 @@ function render() {
   const amt = parseInt(amountStr || "0", 10);
   const lcd = $("lcd"), t = $("lt"), m = $("lm"), s = $("ls"), go = $("go"), cancel = $("cancel");
   $("devName").textContent = "TERMINAL " + ($("tid").value || "?");
+  const nb = $("netBadge"); nb.textContent = online ? "ONLINE" : "OFFLINE"; nb.classList.toggle("off", !online);
   lcd.className = "lcd";
   go.disabled = (mode === "busy");
   cancel.classList.toggle("hidden", mode === "amount" && !amountStr);
   setVis(mode === "busy" ? "scan" : (mode === "result" && result ? result.kind : ""));
   if (mode === "amount") {
     t.textContent = "Enter amount"; m.textContent = BP.money(amt);
-    s.textContent = note || "Type the bill amount, then press Scan finger & pay.";
+    s.textContent = note || (online ? "Type the bill amount, then press Scan finger & pay." : "Offline mode: small payments only. They settle when back online.");
     go.textContent = "Scan finger & pay";
   } else if (mode === "pin") {
     lcd.classList.add("warn");
@@ -116,7 +151,7 @@ function render() {
     lcd.classList.add("scanning");
     m.textContent = BP.money(amt);
     t.textContent = phase === "scan" ? "Scanning fingerprint" : phase === "pin" ? "Verifying PIN" : "Verifying";
-    s.textContent = phase === "scan" ? "Keep your finger on the sensor" : "Checking identity and limits";
+    s.textContent = phase === "scan" ? "Keep your finger on the sensor" : (online ? "Checking identity and limits" : "Checking offline rules");
     go.textContent = "Please wait...";
   } else if (mode === "result" && result) {
     lcd.classList.add(result.kind);
@@ -144,11 +179,11 @@ function pressKey(k) {
   render();
 }
 
-function addActivity(text, ok, amount) {
-  activity.unshift({ text, ok, amount, time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
+function addActivity(text, ok, amount, offline) {
+  activity.unshift({ text, ok, amount, offline, time: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) });
   activity.length = Math.min(activity.length, 6);
   $("log").innerHTML = activity.map(a =>
-    `<li><span><span class="pill ${a.ok ? "success" : "failed"}">${a.ok ? "Approved" : "Declined"}</span> &nbsp;${BP.esc(a.text)}</span><span>${BP.esc(a.time)}</span></li>`).join("");
+    `<li><span><span class="pill ${a.ok ? (a.offline ? "offline" : "success") : "failed"}">${a.ok ? (a.offline ? "Offline" : "Approved") : "Declined"}</span> &nbsp;${BP.esc(a.text)}</span><span>${BP.esc(a.time)}</span></li>`).join("");
 }
 
 async function submit(pin) {
@@ -196,6 +231,114 @@ async function submit(pin) {
   render();
 }
 
+
+/* ---- offline mode ---- */
+function offlineDecide(slot, amount) {
+  const no = line => ({ ok: false, lines: [line] });
+  if (!rules) return { ok: false, lines: ["No offline rules on this terminal.", "Go online once to download them."] };
+  const u = rules.users.find(x => x.sensor_slot === slot);
+  if (!u) return no("Fingerprint is not registered for offline use");
+  if (u.status !== "active") return no("Account is blocked");
+  if (amount > u.offline_per_txn_limit) return no("Above the offline limit of " + BP.money(u.offline_per_txn_limit));
+  const queued = queue.filter(q => q.sensor_slot === slot).reduce((a, q) => a + q.amount, 0);
+  if (queued + amount > u.offline_allowance) return no("Offline allowance used up (" + BP.money(Math.max(0, u.offline_allowance - queued)) + " left)");
+  if (queued + amount > u.daily_remaining) return no("Daily limit would be exceeded");
+  return { ok: true };
+}
+
+async function submitOffline(sensor_slot, amount) {
+  phase = "scan"; mode = "busy"; render();
+  const timer = setTimeout(() => { if (mode === "busy") { phase = "verify"; render(); } }, 900);
+  await new Promise(res => setTimeout(res, 1500));      // a real sensor read takes about a second
+  clearTimeout(timer);
+  const opt = $("slot").options[$("slot").selectedIndex];
+  const name = (opt ? opt.textContent : "Customer").replace(/ \(slot.*$/, "");
+  const d = offlineDecide(sensor_slot, amount);
+  if (d.ok) {
+    queue.push({ client_txn_id: "off" + randomHex(6), sensor_slot, amount, offline_at: Math.floor(Date.now() / 1000), name });
+    saveState();
+    mode = "result";
+    result = { kind: "ok", title: "Approved", lines: [name + " paid " + BP.money(amount), "OFFLINE - saved for sync", queue.length + " payment(s) waiting"] };
+    setLed("g"); addActivity(name + " paid " + BP.money(amount) + " (offline)", true, amount, true);
+  } else {
+    mode = "result";
+    result = { kind: "bad", title: "Declined", lines: d.lines };
+    setLed("r"); addActivity(d.lines[0], false, amount, true);
+  }
+  render(); renderOffline();
+}
+
+async function syncRules(quiet) {
+  const terminal_id = tid(), timestamp = Math.floor(Date.now() / 1000), nonce = randomNonce();
+  const signature = await hmacHex($("key").value, `${terminal_id}|${timestamp}|${nonce}|SYNC_TEMPLATES`);
+  let r;
+  try { r = await BP.post("/sync/templates", { terminal_id, timestamp, nonce, signature }); }
+  catch (e) { if (!quiet) BP.toast("Cannot reach the server", "bad"); return false; }
+  if (!r.ok) { if (!quiet) BP.toast("Rules download failed: " + BP.errText(r.data), "bad"); return false; }
+  rules = { fetched_at: Date.now(), active_terminals: r.data.active_terminals, users: r.data.users };
+  saveState(); renderOffline();
+  if (!quiet) BP.toast("Offline rules downloaded", "ok");
+  return true;
+}
+
+async function syncQueue() {
+  if (!queue.length) return false;
+  const entries = queue.map(q => ({ client_txn_id: q.client_txn_id, sensor_slot: q.sensor_slot, amount: q.amount, offline_at: q.offline_at }));
+  const canonical = entries.map(e => `${e.client_txn_id}:${e.sensor_slot}:${e.amount}:${e.offline_at}`).join(";");
+  const digest = await sha256Hex(canonical);
+  const terminal_id = tid(), timestamp = Math.floor(Date.now() / 1000), nonce = randomNonce();
+  const signature = await hmacHex($("key").value, `${terminal_id}|${timestamp}|${nonce}|OFFLINE_BATCH|${entries.length}|${digest}`);
+  let r;
+  try { r = await BP.post("/sync/offline", { terminal_id, timestamp, nonce, signature, transactions: entries }); }
+  catch (e) { BP.toast("Cannot reach the server. Payments stay queued.", "bad"); return false; }
+  if (!r.ok) { lastSync = { error: BP.errText(r.data) }; renderOffline(); return false; }
+  const byId = Object.fromEntries(queue.map(q => [q.client_txn_id, q]));
+  lastSync = {
+    settled: r.data.settled, declined: r.data.declined, duplicate: r.data.duplicate,
+    items: r.data.results.map(x => ({ name: (byId[x.client_txn_id] || {}).name || "Customer", amount: (byId[x.client_txn_id] || {}).amount || 0, status: x.status, reason: x.reason || "" }))
+  };
+  queue = []; saveState(); renderOffline();     // the server has processed every entry
+  return true;
+}
+
+async function syncAll() {
+  const had = queue.length;
+  const sent = await syncQueue();
+  await syncRules(true);
+  if (sent) BP.toast(had + " offline payment(s) sent to the server", "ok");
+}
+
+function renderNet() {
+  document.querySelectorAll("#net button").forEach(b => {
+    const on = (b.dataset.net === "online") === online;
+    b.classList.toggle("on", on); b.classList.toggle("off", on && !online);
+  });
+}
+
+function renderOffline() {
+  $("rulesInfo").textContent = rules
+    ? `Rules downloaded at ${new Date(rules.fetched_at).toLocaleTimeString("en-IN")} for ${rules.users.length} customers. Each customer's offline reserve is shared by ${rules.active_terminals} active terminal(s).`
+    : "No offline rules downloaded yet. Stay online for a moment so the terminal can fetch them.";
+  const rows = queue.map(q =>
+    `<tr><td>${BP.esc(new Date(q.offline_at * 1000).toLocaleTimeString("en-IN"))}</td><td>${BP.esc(q.name)}</td><td class="num">${BP.money(q.amount)}</td><td class="mono">${BP.esc(q.client_txn_id)}</td></tr>`);
+  $("queue").innerHTML = "<thead><tr><th>Time</th><th>Customer</th><th class=\"num\">Amount</th><th>ID</th></tr></thead><tbody>" +
+    (rows.length ? rows.join("") : '<tr><td class="empty" colspan="4">No offline payments waiting</td></tr>') + "</tbody>";
+  $("syncBtn").textContent = "Sync queued payments" + (queue.length ? " (" + queue.length + ")" : "");
+  $("syncBtn").disabled = !online || !queue.length;
+  $("rulesBtn").disabled = !online;
+  const ls = lastSync, box = $("syncRes");
+  if (!ls) { box.innerHTML = ""; return; }
+  if (ls.error) { box.innerHTML = `<div class="alert bad"><b>Sync failed</b>${BP.esc(ls.error)}</div>`; return; }
+  box.innerHTML = `<div class="alert ${ls.declined ? "warn" : "ok"}"><b>Last sync: ${ls.settled} settled, ${ls.declined} declined, ${ls.duplicate} duplicate</b>` +
+    ls.items.map(i => `<div>${BP.esc(i.name)} ${BP.money(i.amount)}: <b>${BP.esc(i.status)}</b>${i.reason ? " (" + BP.esc(i.reason) + ")" : ""}</div>`).join("") + "</div>";
+}
+
+async function setNet(goOnline) {
+  online = goOnline; renderNet(); render(); renderOffline();
+  BP.toast(online ? "Terminal is online" : "Terminal is offline", online ? "ok" : "");
+  if (online) await syncAll();
+}
+
 async function onGo() {
   if (mode === "busy") return;
   if (mode === "result") { resetPayment(); render(); return; }
@@ -204,6 +347,7 @@ async function onGo() {
     return submit(pinStr);
   }
   if (!(parseInt(amountStr || "0", 10) > 0)) { note = "Enter a valid amount first."; render(); return; }
+  if (!online) return submitOffline(parseInt($("slot").value, 10), parseInt(amountStr, 10));
   return submit(null);
 }
 
@@ -224,6 +368,10 @@ $("keypad").addEventListener("click", e => { const b = e.target.closest("[data-k
 $("go").addEventListener("click", onGo);
 $("cancel").addEventListener("click", () => { resetPayment(); render(); });
 $("tid").addEventListener("input", render);
+$("tid").addEventListener("change", () => { loadState(); lastSync = null; renderOffline(); if (online) syncRules(true); });
+$("net").addEventListener("click", e => { const b = e.target.closest("[data-net]"); if (b) setNet(b.dataset.net === "online"); });
+$("rulesBtn").addEventListener("click", () => syncRules(false));
+$("syncBtn").addEventListener("click", () => syncAll());
 document.addEventListener("keydown", e => {
   const tag = (e.target.tagName || "").toLowerCase();
   if (tag === "input" || tag === "select") return;
@@ -232,6 +380,7 @@ document.addEventListener("keydown", e => {
   else if (e.key === "Enter") onGo();
 });
 $("log").innerHTML = '<li class="none">No payments yet</li>';
-render(); loadUsers();
+loadState(); renderNet(); renderOffline(); render();
+loadUsers().then(() => syncRules(true));
 </script>
 </body></html>

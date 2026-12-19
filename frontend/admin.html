@@ -6,13 +6,17 @@
 <script src="common.js"></script>
 <main>
   <div class="toolbar">
-    <div><h1 class="page-title">Admin Console</h1><p class="page-sub" style="margin-bottom:0">Live overview of customers, merchants and transactions.</p></div>
+    <div><h1 class="page-title">Admin Console</h1><p class="page-sub" style="margin-bottom:0">Live overview of customers, merchants, terminals, fraud alerts and transactions.</p></div>
     <div class="live"><span class="dot"></span><span id="upd">Connecting...</span></div>
   </div>
   <div class="stats" id="stats" style="margin-top:18px"></div>
 
+  <div class="card"><h2>Fraud alerts</h2><p class="desc">Raised automatically by the fraud rules and by offline settlement checks.</p><div class="tw"><table id="alerts"></table></div></div>
   <div class="card"><h2>Customers</h2><p class="desc">Balances, fingerprint slots and account status.</p><div class="tw"><table id="users"></table></div></div>
-  <div class="card"><h2>Merchants</h2><p class="desc">Amounts received by each shop, pending settlement.</p><div class="tw"><table id="merchants"></table></div></div>
+  <div class="grid2">
+    <div class="card"><h2>Merchants</h2><p class="desc">Amounts received by each shop, pending settlement.</p><div class="tw"><table id="merchants"></table></div></div>
+    <div class="card"><h2>Terminals</h2><p class="desc">When each terminal last synced with the server.</p><div class="tw"><table id="terminals"></table></div></div>
+  </div>
   <div class="card"><h2>Recent transactions</h2><p class="desc">Latest 50 attempts. Each record is hash-chained to the previous one.</p><div class="tw"><table id="txns"></table></div></div>
 </main>
 <footer id="ftr"></footer>
@@ -29,22 +33,35 @@ BP.header("admin");
 const $ = id => document.getElementById(id);
 const { esc, money } = BP;
 
+const RULE_NAMES = {
+  VELOCITY: "Too many payments", MULTI_SHOP: "Too many shops", UNUSUAL_AMOUNT: "Unusual amount",
+  NOMATCH_BURST: "Unknown fingerprints", OFFLINE_OVERSPEND: "Offline overspend", OFFLINE_RULE_VIOLATION: "Offline rule violation"
+};
+const ACTION_NAMES = { declined: "Declined", step_up: "PIN requested", alert: "Alert" };
+
 function fill(id, head, rows) {
   $(id).innerHTML = "<thead><tr>" + head.map(h => `<th class="${h[1] || ""}">${h[0]}</th>`).join("") + "</tr></thead><tbody>" +
-    (rows.length ? rows.join("") : `<tr><td class="empty" colspan="${head.length}">No data yet</td></tr>`) + "</tbody>";
+    (rows.length ? rows.join("") : `<tr><td class="empty" colspan="${head.length}">Nothing to show yet</td></tr>`) + "</tbody>";
 }
 
 async function load() {
   try {
-    const [u, m, t] = await Promise.all(["/users", "/merchants", "/transactions"].map(p => BP.api(p)));
-    if (!u.ok || !m.ok || !t.ok) throw new Error("bad response");
-    const users = u.data, merchants = m.data, txns = t.data;
+    const paths = ["/users", "/merchants", "/transactions", "/terminals", "/fraud/alerts"];
+    const res = await Promise.all(paths.map(p => BP.api(p)));
+    if (res.some(r => !r.ok)) throw new Error("bad response");
+    const [users, merchants, txns, terminals, alerts] = res.map(r => r.data);
     const ok = txns.filter(x => x.status === "success");
     const rate = txns.length ? Math.round(ok.length * 100 / txns.length) + "%" : "-";
     $("stats").innerHTML = [
-      [users.length, "Customers"], [merchants.length, "Merchants"], [txns.length, "Recent transactions"],
-      [rate, "Approval rate"], [money(ok.reduce((a, x) => a + x.amount, 0)), "Approved volume"]
+      [users.length, "Customers"], [merchants.length, "Merchants"], [terminals.length, "Terminals"],
+      [rate, "Approval rate"], [money(ok.reduce((a, x) => a + x.amount, 0)), "Approved volume"],
+      [ok.filter(x => x.mode === "offline").length, "Offline payments settled"], [alerts.length, "Fraud alerts"]
     ].map(([n, l]) => `<div class="stat"><div class="n">${esc(n)}</div><div class="l">${l}</div></div>`).join("");
+
+    fill("alerts", [["Time"], ["Rule"], ["Severity"], ["Action"], ["Customer"], ["Terminal"], ["Details"]], alerts.map(a =>
+      `<tr><td>${BP.fmtTime(a.time)}</td><td><b>${esc(RULE_NAMES[a.rule] || a.rule)}</b></td>
+       <td><span class="pill ${esc(a.severity)}">${esc(a.severity)}</span></td><td>${esc(ACTION_NAMES[a.action] || a.action)}</td>
+       <td>${esc(a.user || "-")}</td><td>${a.terminal_id ? "Terminal " + esc(a.terminal_id) : "-"}</td><td>${esc(a.details || "")}</td></tr>`));
 
     fill("users", [["Customer"], ["Slot"], ["Balance", "num"], ["Status"], ["Actions"]], users.map(x =>
       `<tr><td><span class="avatar">${esc((x.name || "?")[0].toUpperCase())}</span>${esc(x.name)} <span class="mono">#${x.id}</span></td>
@@ -54,13 +71,15 @@ async function load() {
        <td><button class="btn sm ghost" data-act="topup" data-id="${x.id}" data-name="${esc(x.name)}">Top up</button>
        ${x.status === "blocked" ? `<button class="btn sm accent" data-act="unblock" data-id="${x.id}">Unblock</button>` : ""}</td></tr>`));
 
-    fill("merchants", [["Shop"], ["Terminals"], ["Received", "num"]], merchants.map(x =>
-      `<tr><td><b>${esc(x.shop_name)}</b> <span class="mono">#${x.id}</span></td>
-       <td>${x.terminals.map(i => `<span class="pill slot">Terminal ${esc(i)}</span>`).join(" ")}</td>
-       <td class="num">${money(x.balance)}</td></tr>`));
+    fill("merchants", [["Shop"], ["Received", "num"]], merchants.map(x =>
+      `<tr><td><b>${esc(x.shop_name)}</b> <span class="mono">#${x.id}</span></td><td class="num">${money(x.balance)}</td></tr>`));
 
-    fill("txns", [["#"], ["Time"], ["Customer"], ["Shop"], ["Amount", "num"], ["Status"], ["Note"], ["Hash"]], txns.map(x =>
+    fill("terminals", [["Terminal"], ["Shop"], ["Last sync"]], terminals.map(x =>
+      `<tr><td><span class="pill slot">Terminal ${esc(x.id)}</span></td><td>${esc(x.shop)}</td><td>${x.last_sync ? BP.fmtTime(x.last_sync) : "Never"}</td></tr>`));
+
+    fill("txns", [["#"], ["Time"], ["Customer"], ["Shop"], ["Mode"], ["Amount", "num"], ["Status"], ["Note"], ["Hash"]], txns.map(x =>
       `<tr><td class="mono">${x.id}</td><td>${BP.fmtTime(x.time)}</td><td>${esc(x.user || "Unknown")}</td><td>${esc(x.shop || "-")}</td>
+       <td><span class="pill ${x.mode === "offline" ? "offline" : "online"}">${x.mode === "offline" ? "Offline" : "Online"}</span></td>
        <td class="num">${money(x.amount)}</td><td><span class="pill ${esc(x.status)}">${x.status === "success" ? "Approved" : "Declined"}</span></td>
        <td>${esc(x.reason || "")}</td><td class="mono">${esc(x.hash)}</td></tr>`));
     $("upd").textContent = "Live - updated " + new Date().toLocaleTimeString("en-IN");

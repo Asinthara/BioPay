@@ -168,3 +168,20 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .verdict .ok{stroke:#22c55e}.verdict .bad{stroke:#ef4444}
 @keyframes draw{to{stroke-dashoffset:0}}
 @media (prefers-reduced-motion:reduce){.scan .ring,.scan .beam{animation:none}.verdict .vc,.verdict .vp{animation:none;stroke-dashoffset:0}}
+
+
+
+/* Offline mode, severity and mode pills */
+.netbadge{font-size:10.5px;letter-spacing:1px;padding:2px 10px;border-radius:999px;border:1px solid #334155;color:#86efac;margin-left:auto;margin-right:10px}
+.netbadge.off{color:#fbbf24;border-color:#92400e;background:rgba(251,191,36,.12)}
+.seg{display:inline-flex;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden}
+.seg button{background:#fff;color:var(--ink);border:0;padding:8px 20px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;margin:0}
+.seg button.on{background:var(--brand);color:#fff}
+.seg button.on.off{background:var(--warn)}
+.btn-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.pill.offline{background:var(--warn-bg);color:var(--warn)}
+.pill.online{background:var(--info-bg);color:#075985}
+.pill.high{background:var(--bad-bg);color:var(--bad)}
+.pill.medium{background:var(--warn-bg);color:var(--warn)}
+.pill.low{background:var(--info-bg);color:#075985}
+.alert div{font-size:13px;margin-top:2px}
