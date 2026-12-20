@@ -5,6 +5,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 import fraud
+import liveness_service as liveness
 import models
 from security import verify_pin
 
@@ -61,6 +62,22 @@ def process_payment(db: Session, terminal_id: int, sensor_slot: int,
     if not account:
         return fail("No bank account linked", "NO_ACCOUNT", user.id)
 
+        # 3b. Liveness (anti-spoofing): a live check must have passed at this terminal just before
+    live_pass = None
+    live_mode = liveness.get_mode()
+    if live_mode != "off":
+        live_state, live_pass = liveness.pass_status(db, terminal.id)
+        if live_state != "passed":
+            if live_mode == "enforce":
+                if live_state == "failed":
+                    return fail("Live finger not confirmed", "LIVENESS_FAILED", user.id)
+                return fail("Fingerprint liveness check required", "LIVENESS_MISSING", user.id)
+            if live_state == "missing":          # monitor mode: allow the payment, but raise an alert
+                fraud.log_alert(db, rule="LIVENESS_MISSING", severity="low", action="alert",
+                                user_id=user.id, terminal_id=terminal.id,
+                                details="Payment without a liveness check")
+                db.commit()
+            live_pass = None
     # 4. Fraud rule 1: velocity
     if fraud.velocity_exceeded(db, user.id):
         fraud.log_alert(db, rule="VELOCITY", severity="high", action="declined",
@@ -115,6 +132,9 @@ def process_payment(db: Session, terminal_id: int, sensor_slot: int,
     # 9. Atomic debit + credit + log
     try:
         account.balance -= amount
+        user.failed_attempts = 0
+        if live_pass is not None:
+            live_pass.used = True               # one live check approves one payment
         merchant.balance += amount
         user.failed_attempts = 0
         txn = _add_transaction(db, user_id=user.id, merchant_id=merchant.id,

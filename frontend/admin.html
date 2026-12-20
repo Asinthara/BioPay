@@ -11,6 +11,9 @@
   </div>
   <div class="stats" id="stats" style="margin-top:18px"></div>
 
+  <div class="card"><h2>Liveness detection</h2><p class="desc" id="liveDesc">Checking...</p>
+    <div class="seg" id="liveMode"><button type="button" data-m="off">Off</button><button type="button" data-m="monitor">Monitor</button><button type="button" data-m="enforce">Enforce</button></div>
+    <div class="hint" style="margin-top:8px">Off: ignored. Monitor: payments go through, but a missing check raises an alert. Enforce: a live check is required for every payment.</div></div>
   <div class="card"><h2>Fraud alerts</h2><p class="desc">Raised automatically by the fraud rules and by offline settlement checks.</p><div class="tw"><table id="alerts"></table></div></div>
   <div class="card"><h2>Customers</h2><p class="desc">Balances, fingerprint slots and account status.</p><div class="tw"><table id="users"></table></div></div>
   <div class="grid2">
@@ -35,7 +38,8 @@ const { esc, money } = BP;
 
 const RULE_NAMES = {
   VELOCITY: "Too many payments", MULTI_SHOP: "Too many shops", UNUSUAL_AMOUNT: "Unusual amount",
-  NOMATCH_BURST: "Unknown fingerprints", OFFLINE_OVERSPEND: "Offline overspend", OFFLINE_RULE_VIOLATION: "Offline rule violation"
+  NOMATCH_BURST: "Unknown fingerprints", OFFLINE_OVERSPEND: "Offline overspend", OFFLINE_RULE_VIOLATION: "Offline rule violation",
+  SPOOF_SUSPECTED: "Fake finger suspected", LIVENESS_MISSING: "No liveness check"
 };
 const ACTION_NAMES = { declined: "Declined", step_up: "PIN requested", alert: "Alert" };
 
@@ -105,6 +109,24 @@ document.addEventListener("click", async e => {
   if (b.dataset.act === "unblock") { const r = await BP.post(`/users/${b.dataset.id}/unblock`); if (r.ok) BP.toast("Account unblocked", "ok"); load(); }
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); if (e.key === "Enter" && !$("modal").classList.contains("hidden")) $("mOk").click(); });
+
+/* ---- liveness mode ---- */
+async function loadLiveness() {
+  const r = await BP.api("/liveness/status");
+  if (!r.ok) return;
+  const s = r.data;
+  document.querySelectorAll("#liveMode button").forEach(b => b.classList.toggle("on", b.dataset.m === s.mode));
+  $("liveDesc").textContent = s.model_loaded
+    ? `Model loaded (decision threshold ${s.threshold}). A successful check is valid for ${s.pass_seconds} seconds and approves one payment.`
+    : "No model loaded. " + (s.error || "") + " Liveness checks are unavailable.";
+}
+$("liveMode").addEventListener("click", async e => {
+  const b = e.target.closest("[data-m]"); if (!b) return;
+  const r = await BP.post("/liveness/mode", { mode: b.dataset.m });
+  if (r.ok) BP.toast("Liveness mode: " + b.dataset.m, "ok"); else BP.toast(BP.errText(r.data), "bad");
+  loadLiveness();
+});
+loadLiveness();
 
 load(); setInterval(load, 5000);
 </script>

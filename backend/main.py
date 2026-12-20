@@ -1,3 +1,5 @@
+import base64
+import hashlib
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, HTTPException
@@ -5,11 +7,13 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 from database import Base, engine, get_db
 from schemas import (PaymentRequest, EnrollRequest, MerchantRequest, TopupRequest,
-                     SyncAuth, OfflineBatchRequest)
+                     SyncAuth, OfflineBatchRequest, LivenessRequest, LivenessModeRequest)
 from payment_service import process_payment
 from enroll_service import enroll_user, create_merchant
-from security import verify_terminal_request, verify_sync_templates, verify_offline_batch
+from security import (verify_terminal_request, verify_sync_templates, verify_offline_batch,
+                      verify_liveness)
 from sync_service import sync_templates, settle_offline_batch
+import liveness_service as liveness
 import models
 
 Base.metadata.create_all(bind=engine)
@@ -125,6 +129,42 @@ def sync_offline_endpoint(req: OfflineBatchRequest, db: Session = Depends(get_db
                                     nonce=req.nonce, signature=req.signature,
                                     entries=req.transactions)
     return settle_offline_batch(db, terminal, req.transactions)
+
+
+# ---------- Liveness (anti-spoofing) ----------
+@app.get("/liveness/status")
+def liveness_status():
+    return liveness.status()
+
+
+@app.post("/liveness/mode")
+def liveness_set_mode(req: LivenessModeRequest):
+    if req.mode == "enforce" and not liveness.status()["model_loaded"]:
+        raise HTTPException(status_code=409, detail={
+            "code": "NO_MODEL", "reason": "Cannot enforce liveness: no model is loaded"})
+    liveness.set_mode(req.mode)
+    return liveness.status()
+
+
+@app.post("/liveness/check")
+def liveness_check(req: LivenessRequest, db: Session = Depends(get_db)):
+    try:
+        image = base64.b64decode(req.image_b64, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail={"code": "BAD_IMAGE", "reason": "Image is not valid base64"})
+    if len(image) > liveness.MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail={"code": "IMAGE_TOO_LARGE", "reason": "Image is too large"})
+    terminal = verify_liveness(db, terminal_id=req.terminal_id, timestamp=req.timestamp, nonce=req.nonce,
+                               signature=req.signature, image_sha256=hashlib.sha256(image).hexdigest())
+    try:
+        score = liveness.score_image(image)
+    except liveness.LivenessUnavailable as e:
+        raise HTTPException(status_code=503, detail={"code": "LIVENESS_UNAVAILABLE", "reason": str(e)})
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail={"code": "BAD_IMAGE", "reason": str(e)})
+    row = liveness.record_check(db, terminal.id, score)
+    return {"live": row.passed, "score": round(score, 3), "threshold": liveness.get_threshold(),
+            "valid_for_seconds": liveness.PASS_SECONDS}
 
 
 # ---------- Admin: terminals and fraud alerts ----------

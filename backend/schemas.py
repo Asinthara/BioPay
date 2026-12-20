@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import List, Literal , Optional
 from pydantic import BaseModel, Field
 
 class PaymentRequest(BaseModel):
@@ -51,3 +51,13 @@ class OfflineTxn(BaseModel):
 
 class OfflineBatchRequest(SyncAuth):
     transactions: List[OfflineTxn] = Field(min_length=1, max_length=200)
+
+
+
+
+class LivenessRequest(SyncAuth):
+    image_b64: str = Field(min_length=100, max_length=400_000)   # fingerprint image, base64
+
+
+class LivenessModeRequest(BaseModel):
+    mode: Literal["off", "monitor", "enforce"]

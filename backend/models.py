@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, LargeBinary, UniqueConstraint
+from sqlalchemy import Column, Integer, String, ForeignKey, DateTime, LargeBinary, UniqueConstraint, Float, Boolean
 from sqlalchemy.orm import relationship
 from database import Base
 
@@ -119,3 +119,16 @@ class OfflineSync(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     __table_args__ = (UniqueConstraint("terminal_id", "client_txn_id", name="uq_terminal_client_txn"),)
+
+
+
+
+class LivenessPass(Base):
+    __tablename__ = "liveness_passes"
+    id = Column(Integer, primary_key=True)
+    terminal_id = Column(Integer, ForeignKey("terminals.id"), index=True)
+    score = Column(Float, nullable=False)          # probability that the finger is live (0 to 1)
+    passed = Column(Boolean, default=False)
+    used = Column(Boolean, default=False)          # a pass can approve only one payment
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)

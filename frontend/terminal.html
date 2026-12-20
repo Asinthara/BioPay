@@ -36,6 +36,9 @@
         </div>
         <div class="field"><label for="slot">Finger placed on the sensor</label><select id="slot"></select>
           <div class="hint">In the real terminal the R307 sensor matches the finger and reports a slot number.</div></div>
+        <div class="field"><label for="liveImg">Fingerprint image from the sensor (optional test)</label>
+          <input id="liveImg" type="file" accept="image/*">
+          <div class="hint" id="liveInfo">Pick a live or fake sample image to test liveness detection. Without an image, no liveness check is sent.</div></div>
         <div class="field"><label>Network</label>
           <div class="seg" id="net"><button type="button" data-net="online" class="on">Online</button><button type="button" data-net="offline">Offline</button></div>
           <div class="hint">Offline: payments are checked against the rules last downloaded from the server, saved in a queue, and settled when the terminal is back online.</div></div>
@@ -193,6 +196,23 @@ async function submit(pin) {
   phase = pin ? "pin" : "scan"; mode = "busy"; render();
   const t0 = Date.now();
   const phaseTimer = setTimeout(() => { if (mode === "busy" && phase === "scan") { phase = "verify"; render(); } }, 900);
+  if (!pin) {                                               // liveness check happens before the payment request
+    const lv = await runLiveness();
+    if (lv) {
+      const wait = 1500 - (Date.now() - t0);
+      if (wait > 0) await new Promise(res => setTimeout(res, wait));
+      if (lv.error) {
+        clearTimeout(phaseTimer); mode = "result";
+        result = { kind: "bad", title: "Liveness error", lines: [lv.error] };
+        setLed("r"); addActivity("Liveness check failed: " + lv.error, false, amount); render(); return;
+      }
+      if (!lv.live) {
+        clearTimeout(phaseTimer); mode = "result";
+        result = { kind: "bad", title: "Fake finger", lines: ["Live finger not confirmed", "Score " + lv.score.toFixed(2) + ", needs " + lv.threshold.toFixed(2)] };
+        setLed("r"); addActivity("Fake finger rejected", false, amount); render(); return;
+      }
+    }
+  }
   const timestamp = Math.floor(Date.now() / 1000);
   const nonce = randomNonce();
   const message = `${terminal_id}|${timestamp}|${nonce}|${sensor_slot}|${amount}|${pin || ""}`;
@@ -337,6 +357,35 @@ async function setNet(goOnline) {
   online = goOnline; renderNet(); render(); renderOffline();
   BP.toast(online ? "Terminal is online" : "Terminal is offline", online ? "ok" : "");
   if (online) await syncAll();
+}
+
+/* ---- liveness check (optional test image) ---- */
+function readFileBuffer(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => resolve(fr.result);
+    fr.onerror = () => reject(fr.error);
+    fr.readAsArrayBuffer(file);
+  });
+}
+function toBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+async function runLiveness() {
+  const file = $("liveImg").files[0];
+  if (!file) return null;                                   // no test image, so no liveness check is sent
+  const buf = await readFileBuffer(file);
+  const digest = await crypto.subtle.digest("SHA-256", buf);
+  const imageHash = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+  const terminal_id = tid(), timestamp = Math.floor(Date.now() / 1000), nonce = randomNonce();
+  const signature = await hmacHex($("key").value, `${terminal_id}|${timestamp}|${nonce}|LIVENESS|${imageHash}`);
+  const r = await BP.post("/liveness/check", { terminal_id, timestamp, nonce, signature, image_b64: toBase64(buf) });
+  if (!r.ok) return { error: BP.errText(r.data) };
+  $("liveInfo").textContent = `Last check: score ${r.data.score.toFixed(2)} (needs ${r.data.threshold.toFixed(2)}), ${r.data.live ? "live finger" : "FAKE finger"}.`;
+  return r.data;
 }
 
 async function onGo() {

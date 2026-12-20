@@ -49,6 +49,8 @@ def batch_digest(entries) -> str:
 def offline_batch_message(terminal_id, timestamp, nonce, entries) -> str:
     return f"{terminal_id}|{timestamp}|{nonce}|OFFLINE_BATCH|{len(entries)}|{batch_digest(entries)}"
 
+def liveness_message(terminal_id, timestamp, nonce, image_sha256) -> str:
+    return f"{terminal_id}|{timestamp}|{nonce}|LIVENESS|{image_sha256}"
 
 def compute_signature(device_key: str, message: str) -> str:
     return hmac.new(device_key.encode(), message.encode(), hashlib.sha256).hexdigest()
@@ -99,4 +101,9 @@ def verify_sync_templates(db: Session, *, terminal_id, timestamp, nonce, signatu
 
 def verify_offline_batch(db: Session, *, terminal_id, timestamp, nonce, signature, entries):
     message = offline_batch_message(terminal_id, timestamp, nonce, entries)
+    return _verify_message(db, terminal_id, timestamp, nonce, signature, message)
+
+
+def verify_liveness(db: Session, *, terminal_id, timestamp, nonce, signature, image_sha256):
+    message = liveness_message(terminal_id, timestamp, nonce, image_sha256)
     return _verify_message(db, terminal_id, timestamp, nonce, signature, message)
