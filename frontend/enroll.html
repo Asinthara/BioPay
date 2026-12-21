@@ -24,6 +24,9 @@
       <div class="field"><label for="pin">PIN</label><input id="pin" type="password" maxlength="6" inputmode="numeric" autocomplete="new-password" placeholder="4 to 6 digits">
         <div class="hint">Required for payments above the no-PIN limit. Stored as a salted hash.</div></div>
 
+      <div class="field"><label for="tmplFile">Fingerprint template file (optional test)</label><input id="tmplFile" type="file">
+        <div class="hint">With the real sensor this is the template read from the R307. For testing, any file of 16 to 4096 bytes works. It is stored encrypted.</div></div>
+
       <div class="section-label">Account and limits</div>
       <div class="row2">
         <div class="field"><label for="balance">Opening balance (&#8377;)</label><input id="balance" type="number" min="0" value="2000"></div>
@@ -56,6 +59,20 @@ function alertBox(kind, title, rows, extraHtml) {
   return `<div class="alert ${kind}"><b>${BP.esc(title)}</b>${kv ? `<div class="kv">${kv}</div>` : ""}${extraHtml || ""}</div>`;
 }
 
+function fileToBase64(file) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => {
+      const bytes = new Uint8Array(fr.result);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      resolve(btoa(bin));
+    };
+    fr.onerror = () => reject(fr.error);
+    fr.readAsArrayBuffer(file);
+  });
+}
+
 $("enrollBtn").addEventListener("click", async () => {
   const body = {
     name: $("name").value.trim(), aadhaar_last4: $("aadhaar").value.trim(), pin: $("pin").value.trim(),
@@ -63,6 +80,11 @@ $("enrollBtn").addEventListener("click", async () => {
     daily_limit: Number($("daily").value), offline_limit: Number($("offline").value)
   };
   const out = $("enrollRes"); $("enrollBtn").disabled = true;
+  const tmpl = $("tmplFile").files[0];
+  if (tmpl) {
+    try { body.template_b64 = await fileToBase64(tmpl); }
+    catch (e) { out.innerHTML = alertBox("bad", "Could not read the template file", []); $("enrollBtn").disabled = false; return; }
+  }
   try {
     const r = await BP.post("/users/enroll", body);
     if (r.ok) {
@@ -70,7 +92,8 @@ $("enrollBtn").addEventListener("click", async () => {
       out.innerHTML = alertBox("ok", "Customer enrolled", [
         ["Customer", d.name + " (#" + d.user_id + ")"], ["Fingerprint slot", d.sensor_slot],
         ["Opening balance", BP.money(d.balance)], ["No-PIN limit", BP.money(d.per_txn_limit)],
-        ["Daily limit", BP.money(d.daily_limit)], ["Offline reserve", BP.money(d.offline_limit)]],
+        ["Daily limit", BP.money(d.daily_limit)], ["Offline reserve", BP.money(d.offline_limit)],
+        ["Fingerprint template", d.template_stored ? "Stored encrypted (AES-256-GCM)" : "Not provided"]],
         `<div class="hint" style="margin-top:8px">Next: register the customer's finger in sensor slot ${BP.esc(d.sensor_slot)} on the terminal.</div>`);
       $("pin").value = ""; BP.toast("Customer enrolled", "ok");
     } else {

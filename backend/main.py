@@ -7,13 +7,15 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 from database import Base, engine, get_db
 from schemas import (PaymentRequest, EnrollRequest, MerchantRequest, TopupRequest,
-                     SyncAuth, OfflineBatchRequest, LivenessRequest, LivenessModeRequest)
+                     SyncAuth, OfflineBatchRequest, LivenessRequest, LivenessModeRequest,
+                     TemplateUploadRequest)
 from payment_service import process_payment
-from enroll_service import enroll_user, create_merchant
+from enroll_service import enroll_user, create_merchant, store_template, _decode_template
 from security import (verify_terminal_request, verify_sync_templates, verify_offline_batch,
                       verify_liveness)
 from sync_service import sync_templates, settle_offline_batch
 import liveness_service as liveness
+import template_crypto
 import models
 
 Base.metadata.create_all(bind=engine)
@@ -73,6 +75,16 @@ def unblock(user_id: int, db: Session = Depends(get_db)):
     user.failed_attempts = 0
     db.commit()
     return {"user": user.name, "status": user.status}
+
+
+@app.post("/users/{user_id}/template")
+def upload_template(user_id: int, req: TemplateUploadRequest, db: Session = Depends(get_db)):
+    """Stores (or replaces) the fingerprint template of an enrolled finger. It is encrypted before it is saved."""
+    user = _get_user_or_404(db, user_id)
+    plain = _decode_template(req.template_b64)
+    store_template(db, user.id, req.finger_no, plain)
+    db.commit()
+    return {"user": user.name, "finger_no": req.finger_no, "stored": True, "bytes": len(plain)}
 
 
 # ---------- Merchants ----------
@@ -165,6 +177,22 @@ def liveness_check(req: LivenessRequest, db: Session = Depends(get_db)):
     row = liveness.record_check(db, terminal.id, score)
     return {"live": row.passed, "score": round(score, 3), "threshold": liveness.get_threshold(),
             "valid_for_seconds": liveness.PASS_SECONDS}
+
+
+# ---------- Data protection status ----------
+@app.get("/security/status")
+def security_status(db: Session = Depends(get_db)):
+    try:
+        source, ok = template_crypto.key_source(), True
+    except template_crypto.TemplateCryptoError as e:
+        source, ok = str(e), False
+    stored = db.query(models.FingerprintTemplate).filter(models.FingerprintTemplate.template_data.isnot(None)).count()
+    total = db.query(models.FingerprintTemplate).count()
+    return {"template_encryption": {"algorithm": "AES-256-GCM", "key_loaded": ok, "key_source": source,
+                                    "templates_stored": stored, "fingers_enrolled": total},
+            "pin_storage": "PBKDF2-HMAC-SHA256 salted hash",
+            "device_key_storage": "plain text in the database (prototype)",
+            "transport": "HTTP on the local network (use TLS in production)"}
 
 
 # ---------- Admin: terminals and fraud alerts ----------

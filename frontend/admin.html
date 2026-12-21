@@ -14,6 +14,8 @@
   <div class="card"><h2>Liveness detection</h2><p class="desc" id="liveDesc">Checking...</p>
     <div class="seg" id="liveMode"><button type="button" data-m="off">Off</button><button type="button" data-m="monitor">Monitor</button><button type="button" data-m="enforce">Enforce</button></div>
     <div class="hint" style="margin-top:8px">Off: ignored. Monitor: payments go through, but a missing check raises an alert. Enforce: a live check is required for every payment.</div></div>
+  <div class="card"><h2>Data protection</h2><p class="desc">How sensitive data is stored and sent. Items marked as a prototype limitation are listed honestly.</p>
+    <div class="tw"><table id="security"></table></div></div>
   <div class="card"><h2>Fraud alerts</h2><p class="desc">Raised automatically by the fraud rules and by offline settlement checks.</p><div class="tw"><table id="alerts"></table></div></div>
   <div class="card"><h2>Customers</h2><p class="desc">Balances, fingerprint slots and account status.</p><div class="tw"><table id="users"></table></div></div>
   <div class="grid2">
@@ -110,6 +112,23 @@ document.addEventListener("click", async e => {
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeModal(); if (e.key === "Enter" && !$("modal").classList.contains("hidden")) $("mOk").click(); });
 
+/* ---- data protection ---- */
+async function loadSecurity() {
+  const r = await BP.api("/security/status");
+  if (!r.ok) return;
+  const s = r.data, t = s.template_encryption;
+  const ok = '<span class="pill active">Protected</span>', warn = '<span class="pill medium">Prototype limitation</span>';
+  const rows = [
+    ["Fingerprint templates", `${esc(t.algorithm)} at rest. ${t.templates_stored} of ${t.fingers_enrolled} enrolled fingers have a template stored. Key: ${esc(t.key_source)}.`, t.key_loaded ? ok : warn],
+    ["Templates sent to terminals", "Re-encrypted for each terminal (AES-256-GCM, key derived from the terminal's device key).", ok],
+    ["PIN", esc(s.pin_storage), ok],
+    ["Terminal requests", "HMAC-SHA256 signature, one-time nonce and timestamp on every request.", ok],
+    ["Terminal device keys", esc(s.device_key_storage), warn],
+    ["Network", esc(s.transport), warn]
+  ];
+  fill("security", [["Item"], ["Protection"], ["Status"]], rows.map(x => `<tr><td><b>${x[0]}</b></td><td>${x[1]}</td><td>${x[2]}</td></tr>`));
+}
+
 /* ---- liveness mode ---- */
 async function loadLiveness() {
   const r = await BP.api("/liveness/status");
@@ -127,6 +146,7 @@ $("liveMode").addEventListener("click", async e => {
   loadLiveness();
 });
 loadLiveness();
+loadSecurity();
 
 load(); setInterval(load, 5000);
 </script>

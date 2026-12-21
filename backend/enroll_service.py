@@ -1,10 +1,13 @@
 import secrets
+
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
+
 import models
+import template_crypto
 from security import hash_pin
 
-MAX_SLOTS = 100   # R307 module capacity batti marchandi (demo ki 100 saripothundi)
+MAX_SLOTS = 100   # capacity of the fingerprint sensor; change it to match your R307 module
 
 
 def _next_free_slot(db: Session) -> int:
@@ -15,7 +18,33 @@ def _next_free_slot(db: Session) -> int:
     raise HTTPException(status_code=409, detail="Sensor memory full")
 
 
+def _decode_template(value):
+    """Base64 text -> bytes (None when no template was sent)."""
+    if not value:
+        return None
+    try:
+        return template_crypto.decode_template_b64(value)
+    except template_crypto.TemplateCryptoError as e:
+        raise HTTPException(status_code=400, detail={"code": "BAD_TEMPLATE", "reason": str(e)})
+
+
+def store_template(db: Session, user_id: int, finger_no: int, plain: bytes):
+    """Encrypts a fingerprint template and stores it for an existing finger of the user."""
+    tpl = (db.query(models.FingerprintTemplate)
+           .filter(models.FingerprintTemplate.user_id == user_id,
+                   models.FingerprintTemplate.finger_no == finger_no).first())
+    if not tpl:
+        raise HTTPException(status_code=404, detail="This finger is not enrolled for the user")
+    try:
+        tpl.template_data = template_crypto.encrypt_template(plain, user_id, finger_no)
+    except template_crypto.TemplateCryptoError as e:
+        raise HTTPException(status_code=400, detail={"code": "BAD_TEMPLATE", "reason": str(e)})
+    return tpl
+
+
 def enroll_user(db: Session, req) -> dict:
+    plain = _decode_template(req.template_b64)          # validate the template before touching the database
+
     dup = (db.query(models.User)
            .filter(models.User.name == req.name,
                    models.User.aadhaar_ref == req.aadhaar_last4).first())
@@ -47,13 +76,18 @@ def enroll_user(db: Session, req) -> dict:
         user_id=user.id, balance=req.initial_balance,
         per_txn_limit=req.per_txn_limit, daily_limit=req.daily_limit,
         offline_limit=req.offline_limit, hold_amount=req.offline_limit))
-    db.add(models.FingerprintTemplate(user_id=user.id, finger_no=1, sensor_slot=slot))
+    tpl = models.FingerprintTemplate(user_id=user.id, finger_no=1, sensor_slot=slot)
+    db.add(tpl)
+    db.flush()
+    if plain is not None:                                # the user id is needed to bind the ciphertext
+        tpl.template_data = template_crypto.encrypt_template(plain, user.id, 1)
     db.commit()
 
     return {"status": "enrolled", "user_id": user.id, "name": user.name,
             "sensor_slot": slot, "balance": req.initial_balance,
             "per_txn_limit": req.per_txn_limit, "daily_limit": req.daily_limit,
             "offline_limit": req.offline_limit,
+            "template_stored": plain is not None,
             "next_step": f"Scan the finger into sensor slot {slot}"}
 
 
@@ -68,4 +102,4 @@ def create_merchant(db: Session, req) -> dict:
     db.commit()
     return {"status": "created", "merchant_id": merchant.id,
             "terminal_id": terminal.id, "device_key": device_key,
-            "note": "Keep device_key secret. It will sign the terminal's requests (security step)."}
+            "note": "Keep device_key secret. It signs every request from the terminal."}

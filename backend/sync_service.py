@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 import fraud
 import models
+import template_crypto
 from payment_service import _add_transaction
 
 MAX_OFFLINE_AGE_SECONDS = 7 * 24 * 3600   # offline payments older than 7 days are rejected
@@ -26,6 +27,17 @@ def _spent_on_day(db: Session, user_id: int, moment: datetime) -> int:
                     models.Transaction.status == "success",
                     models.Transaction.created_at >= start,
                     models.Transaction.created_at < end).scalar())
+
+
+def _wrapped_template(tpl: models.FingerprintTemplate, terminal: models.Terminal):
+    """The stored template, re-encrypted so that only this terminal can read it (None if no template is stored)."""
+    if not tpl.template_data:
+        return None
+    try:
+        plain = template_crypto.decrypt_template(tpl.template_data, tpl.user_id, tpl.finger_no)
+        return template_crypto.wrap_for_terminal(plain, terminal.device_key, terminal.id, tpl.sensor_slot)
+    except template_crypto.TemplateCryptoError:
+        return None                       # unreadable (wrong master key?); the terminal simply gets no template
 
 
 def sync_templates(db: Session, terminal: models.Terminal) -> dict:
@@ -48,12 +60,12 @@ def sync_templates(db: Session, terminal: models.Terminal) -> dict:
             "offline_per_txn_limit": account.offline_limit,
             "offline_allowance": reserve // active,
             "daily_remaining": max(0, account.daily_limit - _spent_on_day(db, user.id, datetime.utcnow())),
-            "template": None,   # R307 template bytes will be added with the firmware work
+            "template": _wrapped_template(tpl, terminal),
         })
     terminal.last_sync = datetime.utcnow()
     db.commit()
     return {"terminal_id": terminal.id, "server_time": int(time.time()),
-            "active_terminals": active, "users": users}
+            "active_terminals": active, "template_wrap": template_crypto.WRAP_DESCRIPTION, "users": users}
 
 
 def _record(db, terminal, entry, *, user_id, status, code=None, reason=None, created_at):
