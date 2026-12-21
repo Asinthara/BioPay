@@ -22,12 +22,31 @@
     el.innerHTML = '<div class="inner"><a class="brand" href="index.html">' + FP_ICON +
       '<span>BIOPAY<small>BIOMETRIC PAYMENTS</small></span></a><nav>' +
       LINKS.map(l => `<a href="${l[1]}" class="${l[0] === active ? "active" : ""}">${l[2]}</a>`).join("") +
-      "</nav></div>";
+      '</nav><span class="authbox" id="authbox"></span></div>';
+    showAuth();
     const f = document.getElementById("ftr");
     if (f) {
       f.className = "site-footer";
       f.textContent = "BIOPAY is a final-year project prototype. The bank, Aadhaar and fingerprint sensor are simulated for demonstration.";
     }
+  }
+
+  /* Shows the logged-in admin and a Log out button, or a Log in link. */
+  async function showAuth() {
+    const box = document.getElementById("authbox");
+    if (!box) return;
+    let name = null;
+    try {
+      const r = await fetch("/admin/me");
+      if (r.ok) name = (await r.json()).username;
+    } catch (e) { /* server not reachable: show the login link */ }
+    if (!name) { box.innerHTML = '<a href="login.html">Admin login</a>'; return; }
+    box.innerHTML = '<span class="who"></span><button type="button" class="linkbtn" id="logoutBtn">Log out</button>';
+    box.querySelector(".who").textContent = name;
+    document.getElementById("logoutBtn").addEventListener("click", async () => {
+      try { await fetch("/admin/logout", { method: "POST" }); } catch (e) { /* ignore */ }
+      location.href = "login.html";
+    });
   }
 
   function toast(msg, kind) {
@@ -44,6 +63,11 @@
     const res = await fetch(path, opts);
     let data = null;
     try { data = await res.json(); } catch (e) { /* no body */ }
+    const d = data && data.detail;
+    if (res.status === 401 && d && d.code === "ADMIN_AUTH_REQUIRED") {      // not logged in: go to the login page
+      location.href = "login.html?next=" + encodeURIComponent(location.pathname.split("/").pop());
+      return new Promise(() => {});                                       // stop the calling code, the page is leaving
+    }
     return { ok: res.ok, status: res.status, data: data || {} };
   }
 

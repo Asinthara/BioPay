@@ -29,7 +29,7 @@ The **Terminal Simulator** page (`frontend/terminal.html`) is a working referenc
 | `POST /liveness/check` | Check that the finger is real, before a payment | Yes |
 | `POST /sync/templates` | Download offline rules and fingerprint templates | Yes |
 | `POST /sync/offline` | Upload payments accepted while offline | Yes |
-| `POST /users/enroll`, `POST /users/{id}/template` | Enrollment (kiosk or admin side) | Not yet (see section 9) |
+| `POST /users/enroll`, `POST /users/{id}/template` | Enrollment (kiosk or admin side) | Admin login (Bearer token) |
 
 ---
 
@@ -300,7 +300,7 @@ Rules for the terminal:
 
 ### 4.5 Enrollment (kiosk or admin side)
 
-These two endpoints are not signed yet.
+These two endpoints need an **admin login**. Log in once with `POST /admin/login` (body `{"username": "...", "password": "..."}`). The answer contains a `token`. Send it in every request as the header `Authorization: Bearer <token>`. A session lasts 8 hours. After five wrong passwords the username is locked for five minutes. Create a separate account for each kiosk on the server with `python create_admin.py kiosk`.
 
 `POST /users/enroll`
 
@@ -473,8 +473,8 @@ What is protected:
 Limitations to remember (and to state honestly in the report):
 
 1. The prototype uses **plain HTTP** on a local network. The PIN travels inside the signed request but is not encrypted. A real deployment needs TLS.
-2. Enrollment, top-up, unblock and admin endpoints have **no login yet**.
-3. Terminal device keys are stored as plain text in the server database.
+2. Enrollment, top-up, unblock and other admin endpoints need an admin login (HTTP 401 with code ADMIN_AUTH_REQUIRED without one). Terminal endpoints use signatures instead.
+3. Terminal device keys are stored encrypted (AES-256-GCM). The server master key file backend/secrets/template.key protects both the templates and the device keys. Back it up and keep it out of GitHub.
 4. The liveness model's accuracy depends on its training data. Public datasets come from other sensors than the R307, so results on the R307 must be measured and reported, not assumed.
 5. Offline mode has no liveness check and relies on small limits. It assumes the terminal firmware enforces the allowance honestly. A modified terminal that ignores it is caught at settlement (the payment is declined and an alert is raised), but the shopkeeper bears that loss.
 6. Fraud thresholds (velocity, number of shops, unusual amount) are constants in `fraud.py`, chosen for demonstration.

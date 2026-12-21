@@ -2,7 +2,7 @@ import secrets
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
-
+import key_vault
 import models
 import template_crypto
 from security import hash_pin
@@ -96,10 +96,12 @@ def create_merchant(db: Session, req) -> dict:
     db.add(merchant)
     db.flush()
     device_key = secrets.token_hex(16)
-    terminal = models.Terminal(merchant_id=merchant.id, device_key=device_key,
+    terminal = models.Terminal(merchant_id=merchant.id, device_key="pending",
                                location=req.location or req.shop_name)
     db.add(terminal)
+    db.flush()                                           # the terminal id is part of the encryption
+    terminal.device_key = key_vault.seal(device_key, terminal.id)
     db.commit()
     return {"status": "created", "merchant_id": merchant.id,
             "terminal_id": terminal.id, "device_key": device_key,
-            "note": "Keep device_key secret. It signs every request from the terminal."}
+                        "note": "Copy the device_key now. It is stored encrypted and cannot be shown again."}

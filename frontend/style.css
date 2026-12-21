@@ -185,3 +185,14 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 .pill.medium{background:var(--warn-bg);color:var(--warn)}
 .pill.low{background:var(--info-bg);color:#075985}
 .alert div{font-size:13px;margin-top:2px}
+
+
+/* Admin login */
+.authbox{display:flex;align-items:center;gap:10px;font-size:13px;color:#d6e7f5}
+.authbox a{color:#fff;text-decoration:none;border:1px solid rgba(255,255,255,.5);padding:5px 12px;border-radius:8px}
+.authbox a:hover{background:rgba(255,255,255,.12)}
+.authbox .who{font-weight:600;color:#fff}
+.linkbtn{background:transparent;border:1px solid rgba(255,255,255,.5);color:#fff;border-radius:8px;padding:5px 12px;font-size:13px;cursor:pointer;margin:0;font-family:inherit}
+.linkbtn:hover{background:rgba(255,255,255,.12)}
+.login-wrap{max-width:400px;margin:56px auto}
+.login-wrap .card{padding:26px}

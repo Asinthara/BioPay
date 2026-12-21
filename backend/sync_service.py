@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import fraud
+import key_vault
 import models
 import template_crypto
 from payment_service import _add_transaction
@@ -35,8 +36,9 @@ def _wrapped_template(tpl: models.FingerprintTemplate, terminal: models.Terminal
         return None
     try:
         plain = template_crypto.decrypt_template(tpl.template_data, tpl.user_id, tpl.finger_no)
-        return template_crypto.wrap_for_terminal(plain, terminal.device_key, terminal.id, tpl.sensor_slot)
-    except template_crypto.TemplateCryptoError:
+        device_key = key_vault.reveal(terminal.device_key, terminal.id)
+        return template_crypto.wrap_for_terminal(plain, device_key, terminal.id, tpl.sensor_slot)
+    except (template_crypto.TemplateCryptoError, key_vault.KeyVaultError):
         return None                       # unreadable (wrong master key?); the terminal simply gets no template
 
 

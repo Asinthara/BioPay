@@ -23,6 +23,7 @@
     <div class="card"><h2>Terminals</h2><p class="desc">When each terminal last synced with the server.</p><div class="tw"><table id="terminals"></table></div></div>
   </div>
   <div class="card"><h2>Recent transactions</h2><p class="desc">Latest 50 attempts. Each record is hash-chained to the previous one.</p><div class="tw"><table id="txns"></table></div></div>
+  <div class="card"><h2>Audit log</h2><p class="desc">Who changed what. Every admin action is recorded with the admin's name.</p><div class="tw"><table id="audit"></table></div></div>
 </main>
 <footer id="ftr"></footer>
 
@@ -123,7 +124,8 @@ async function loadSecurity() {
     ["Templates sent to terminals", "Re-encrypted for each terminal (AES-256-GCM, key derived from the terminal's device key).", ok],
     ["PIN", esc(s.pin_storage), ok],
     ["Terminal requests", "HMAC-SHA256 signature, one-time nonce and timestamp on every request.", ok],
-    ["Terminal device keys", esc(s.device_key_storage), warn],
+    ["Terminal device keys", esc(s.device_key_storage) + ".", s.device_keys && s.device_keys.plain === 0 ? ok : warn],
+    ["Admin access", esc(s.admin_access), ok],
     ["Network", esc(s.transport), warn]
   ];
   fill("security", [["Item"], ["Protection"], ["Status"]], rows.map(x => `<tr><td><b>${x[0]}</b></td><td>${x[1]}</td><td>${x[2]}</td></tr>`));
@@ -148,6 +150,15 @@ $("liveMode").addEventListener("click", async e => {
 loadLiveness();
 loadSecurity();
 
-load(); setInterval(load, 5000);
+/* ---- audit log ---- */
+async function loadAudit() {
+  const r = await BP.api("/audit");
+  if (!r.ok) return;
+  fill("audit", [["Time"], ["Admin"], ["Action"], ["Details"]], r.data.map(a =>
+    `<tr><td>${BP.fmtTime(a.time)}</td><td><b>${esc(a.admin)}</b></td><td>${esc(a.action)}</td><td>${esc(a.detail || "")}</td></tr>`));
+}
+loadAudit();
+
+load(); setInterval(() => { load(); loadAudit(); }, 5000);
 </script>
 </body></html>

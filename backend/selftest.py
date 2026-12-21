@@ -10,6 +10,8 @@ import time
 import urllib.error
 import urllib.request
 
+from testauth import admin_headers
+
 BASE = "http://127.0.0.1:8000"
 K1, K2 = "demo-key-1", "demo-key-2"
 failed = 0
@@ -17,7 +19,7 @@ failed = 0
 
 def call(method, path, body=None):
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(BASE + path, data=data, method=method, headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(BASE + path, data=data, method=method, headers={"Content-Type": "application/json",**admin_headers()})
     try:
         with urllib.request.urlopen(req) as r:
             return r.status, json.loads(r.read())

@@ -59,3 +59,8 @@ class LivenessModeRequest(BaseModel):
 class TemplateUploadRequest(BaseModel):
     template_b64: str = Field(min_length=20, max_length=8000)
     finger_no: int = Field(default=1, ge=1, le=10)
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, max_length=60)
+    password: str = Field(min_length=1, max_length=200)

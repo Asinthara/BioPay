@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BIOPAY - Admin login</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<header id="hdr"></header>
+<script src="common.js"></script>
+<main>
+  <div class="login-wrap">
+    <div class="card">
+      <h2>Admin login</h2>
+      <p class="desc">Sign in to manage customers, shops, terminals and security settings.</p>
+      <div class="field"><label for="user">Username</label><input id="user" autocomplete="username" autofocus></div>
+      <div class="field"><label for="pass">Password</label><input id="pass" type="password" autocomplete="current-password"></div>
+      <button class="btn block" id="signin" type="button">Sign in</button>
+      <div id="msg"></div>
+      <p class="hint" style="margin-top:14px">Accounts are created on the server with <code>python create_admin.py</code>.</p>
+    </div>
+  </div>
+</main>
+<footer id="ftr"></footer>
+<script>
+BP.header("login");
+const $ = id => document.getElementById(id);
+function nextPage() {
+  const n = new URLSearchParams(location.search).get("next") || "";
+  return /^[a-z]+\.html$/.test(n) ? n : "admin.html";      // only a plain page name is accepted
+}
+async function signIn() {
+  const username = $("user").value.trim(), password = $("pass").value;
+  if (!username || !password) { $("msg").innerHTML = '<div class="alert warn">Enter your username and password.</div>'; return; }
+  $("signin").disabled = true;
+  try {
+    const r = await BP.post("/admin/login", { username, password });
+    if (r.ok) { location.href = nextPage(); return; }
+    $("msg").innerHTML = '<div class="alert bad"><b>Could not sign in</b></div>';
+    $("msg").querySelector("b").textContent = BP.errText(r.data);
+  } catch (e) {
+    $("msg").innerHTML = '<div class="alert bad"><b>Cannot reach the server</b></div>';
+  }
+  $("signin").disabled = false; $("pass").value = ""; $("pass").focus();
+}
+$("signin").addEventListener("click", signIn);
+document.addEventListener("keydown", e => { if (e.key === "Enter") signIn(); });
+</script>
+</body></html>

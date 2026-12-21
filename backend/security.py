@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+import key_vault
 import models
 
 TIMESTAMP_TOLERANCE_SECONDS = 120   # how far a terminal clock may differ from the server
@@ -64,7 +65,12 @@ def _verify_message(db: Session, terminal_id, timestamp, nonce, signature, messa
             "code": "TERMINAL_INVALID", "reason": "Unknown or inactive terminal"})
 
     # 1. Signature first, so forged requests never fill the nonce table
-    expected = compute_signature(terminal.device_key, message)
+    try:
+        device_key = key_vault.reveal(terminal.device_key, terminal.id)
+    except key_vault.KeyVaultError:
+        raise HTTPException(status_code=500, detail={
+            "code": "KEY_VAULT_ERROR", "reason": "Server cannot read the terminal key"})
+    expected = compute_signature(device_key, message)
     if not hmac.compare_digest(expected, signature.lower()):
         raise HTTPException(status_code=401, detail={
             "code": "BAD_SIGNATURE", "reason": "Signature does not match"})
